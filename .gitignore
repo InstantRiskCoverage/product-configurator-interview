@@ -51,3 +51,4 @@ node_modules/
 
 # Local DB
 product-configurator-interview.db
+*.db

@@ -4,6 +4,16 @@ This template comes configured with the bare minimum to get started on anything 
 We are using [Payload CMS](https://github.com/payloadcms/payload) as the basis for this
 interview project to provide a basic framework.
 
+## The Task
+
+Build the data model or models that connect the organization side of the application
+(clients, organizations, and locations) to the product catalog (products, options,
+option values, and SKUs). Add an API endpoint or endpoints that provide the connected
+data to an end user.
+
+Use the existing collections and sample data as a starting point. Decide how the
+connection should work and what the API should return.
+
 ## Quick Start - local setup
 
 To spin up this project locally, follow these steps:
@@ -23,6 +33,11 @@ this repo, skip to [Development](#development).
 4. open `http://localhost:3000` to open the app in your browser. Follow the on-screen
    instructions to login and create your first admin user.
 5. `pnpm run seed` after you've set up your admin user to seed initial data.
+
+### Submission
+
+Submit a pull request to this repo with a short summary of your approach. We'll discuss
+the rest in person as a follow-up.
 
 ## How it works
 
