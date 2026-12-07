@@ -255,6 +255,20 @@ describe("availability rules + configurator API", () => {
 			expect(
 				(await api("GET", `/v1/locations/${f.locA1}/products/nope`)).status,
 			).toBe(404);
+			expect(
+				(
+					await api("POST", `/v1/locations/${f.locA1}/products/mug/validate`, {
+						body: { skuId: f.sku["M-RED"] },
+					})
+				).status,
+			).toBe(404);
+			expect(
+				(
+					await api("POST", `/v1/locations/${f.locA1}/products/nope/validate`, {
+						body: { skuId: f.sku["M-RED"] },
+					})
+				).status,
+			).toBe(404);
 			expect((await api("GET", "/v1/locations/999999/products")).status).toBe(
 				404,
 			);
@@ -286,6 +300,17 @@ describe("availability rules + configurator API", () => {
 			expect(mug.status).toBe(200);
 			expect(mug.body.available).toBe(false);
 			expect(mug.body.explain.productExclusions[0].code).toBe("NOT_ENTITLED");
+
+			const mugValidate = await api(
+				"POST",
+				`/v1/locations/${f.locA1}/products/mug/validate?explain=true`,
+				{ apiKey: f.internal.key, body: { skuId: f.sku["M-RED"] } },
+			);
+			expect(mugValidate.status).toBe(200);
+			expect(mugValidate.body.valid).toBe(false);
+			expect(mugValidate.body.explain.productExclusions[0].code).toBe(
+				"NOT_ENTITLED",
+			);
 		});
 
 		it("validates a SKU and reports when rules changed since a quote", async () => {
@@ -603,9 +628,25 @@ describe("availability rules + configurator API", () => {
 				message: expect.stringMatching(/exactly one/),
 			});
 		});
+
+		it("prevents customer users from writing to media", async () => {
+			const res = await api("POST", "/media", {
+				apiKey: f.customerEast.key,
+				body: { alt: "unauthorized" },
+			});
+			expect(res.status).toBe(403);
+		});
 	});
 
 	describe("rule integrity", () => {
+		it("auto-generates a human-readable label on SKUs", async () => {
+			const sku = await payload.findByID({
+				collection: "skus",
+				id: f.sku["M-BLACK"],
+				depth: 0,
+			});
+			expect(sku.label).toBe("Tee — tee-black / tee-m");
+		});
 		it("allows one active rule per tenant, product, source and mode", async () => {
 			const duplicate = () =>
 				payload.create({

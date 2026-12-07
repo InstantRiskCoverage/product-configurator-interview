@@ -380,6 +380,10 @@ export interface ProductOptionValue {
  */
 export interface Skus {
   id: number;
+  /**
+   * Auto-generated display label from product and option values (used in Admin pickers).
+   */
+  label?: string | null;
   product: number | Product;
   productOptionValues?: (number | ProductOptionValue)[] | null;
   updatedAt: string;
@@ -647,6 +651,7 @@ export interface ProductOptionValuesSelect<T extends boolean = true> {
  * via the `definition` "skus_select".
  */
 export interface SkusSelect<T extends boolean = true> {
+  label?: T;
   product?: T;
   productOptionValues?: T;
   updatedAt?: T;

@@ -159,7 +159,11 @@ export const validateLocationSku: Endpoint = {
 						locationId,
 						productHandleOf(req),
 					);
-		if (!result) return notFound("Product not available at this location.");
+		// Match GET: return the same 404 for unknown and unavailable products so
+		// public callers cannot probe which product handles exist globally.
+		if (!result || (!result.resolution.available && !explain)) {
+			return notFound("Product not available at this location.");
+		}
 
 		const { resolution, availabilityVersion } = result;
 		const skuId = body.skuId;

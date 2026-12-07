@@ -82,12 +82,12 @@ export const scopeFields = ({
 	},
 ];
 
-/** Reads a relationship value that may be an ID or a populated document. */
+/** Reads a relationship value that may be an ID, numeric string, or populated document. */
 export const relationId = (value: unknown): number | null => {
-	if (typeof value === "number") return value;
+	if (typeof value === "number" && Number.isFinite(value)) return value;
+	if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
 	if (value && typeof value === "object" && "id" in value) {
-		const id = (value as { id: unknown }).id;
-		return typeof id === "number" ? id : null;
+		return relationId((value as { id: unknown }).id);
 	}
 	return null;
 };

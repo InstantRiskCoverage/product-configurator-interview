@@ -14,16 +14,34 @@ that lead to a SKU that can actually be sold there, and nothing else.
 
 ## The model
 
-```
-Client ─┬─ Organization ─┬─ Location          Product ─┬─ Option ── Value
-        │                │                             └─ SKU (one value per option)
-        └────────────────┴──────┐                          ▲
-                                ▼                          │
-                      AvailabilityRule ── product, optionValues, skus
-                        client | organization | location   (exactly one)
-                        source: internal | customer
-                        mode:   allowAll | allowOnly | exclude | block
-                        status: draft | active | archived
+```mermaid
+erDiagram
+    CLIENTS ||--o{ ORGANIZATIONS : "has many"
+    ORGANIZATIONS ||--o{ LOCATIONS : "has many"
+
+    PRODUCTS ||--o{ PRODUCT_OPTIONS : "has many"
+    PRODUCT_OPTIONS ||--o{ PRODUCT_OPTION_VALUES : "has many"
+    PRODUCTS ||--o{ SKUS : "has many"
+    SKUS }o--o{ PRODUCT_OPTION_VALUES : "composed of"
+
+    CLIENTS ||--o{ AVAILABILITY_RULES : "client FK (nullable)"
+    ORGANIZATIONS ||--o{ AVAILABILITY_RULES : "organization FK (nullable)"
+    LOCATIONS ||--o{ AVAILABILITY_RULES : "location FK (nullable)"
+    PRODUCTS ||--o{ AVAILABILITY_RULES : "product FK"
+
+    AVAILABILITY_RULES {
+        int id PK
+        string label "Auto-generated display label"
+        int client_id FK "Exactly one of client/org/location"
+        int organization_id FK "Exactly one of client/org/location"
+        int location_id FK "Exactly one of client/org/location"
+        int product_id FK
+        string source "internal | customer"
+        string mode "allowAll | allowOnly | exclude | block"
+        string status "draft | active | archived"
+        string uniqueKey UK "Non-null when active: scope|product|source|mode"
+        string reason "Internal explain notes"
+    }
 ```
 
 A rule says "for this tenant and this product, narrow the sellable SKUs like
@@ -37,6 +55,42 @@ this". Four modes cover what is needed:
 | `block`     | The product is not available at this tenant or below.                                    |
 
 ## How availability is resolved
+
+```mermaid
+flowchart LR
+    subgraph Actors["Actors & Consumers"]
+        STAFF["IRC Staff (role: internal)"]
+        CUST["Customer Users (role: customer, tenant-bound)"]
+        USER["End Users, Partners & Checkout"]
+    end
+
+    subgraph Surface["Payload Access Control & /api/v1 Endpoints"]
+        COLL["/api/availabilityRules + Admin UI (row-level RBAC)"]
+        READ["GET /api/v1/locations/:id/products & /:handle"]
+        VAL["POST /api/v1/locations/:id/products/:handle/validate"]
+    end
+
+    subgraph Engine["Pure Resolution Pipeline (src/availability)"]
+        SVC["service.ts (unbounded batched loads, availabilityVersion)"]
+        RES["resolve.ts (opt-in -> status -> intersection -> SKU-derived options)"]
+    end
+
+    subgraph Store["SQLite / PostgreSQL"]
+        DB["Tenants + Catalog + AvailabilityRules (uniqueKey + versions)"]
+    end
+
+    STAFF --> COLL
+    STAFF -. "?explain=true (internal only)" .-> READ
+    CUST --> COLL
+    USER --> READ
+    USER --> VAL
+
+    COLL --> DB
+    READ --> SVC
+    VAL --> SVC
+    SVC --> DB
+    SVC --> RES
+```
 
 `src/availability/resolve.ts` is a pure function: tenant chain + product graph
 + rules in, sellable SKUs and options out. It has no Payload or database
@@ -99,6 +153,27 @@ when the column was added.
   must never drop rules to save a query.
 
 ## Quotes and binding
+
+```mermaid
+sequenceDiagram
+    participant UI as Configurator / Partner
+    participant API as /api/v1 Endpoints
+    participant Res as resolve.ts
+    participant DB as Payload / SQL
+
+    UI->>API: GET /api/v1/locations/:id/products/:handle
+    API->>DB: Load tenant chain, active rules & product graph
+    API->>Res: resolveAvailability(tenant, product, rules)
+    Res-->>API: Pruned options (locked/defaultValueId) + valid SKUs
+    API-->>UI: 200 OK { options, skus, availabilityVersion }
+
+    Note over UI: User configures options; UI cross-filters SKUs locally
+
+    UI->>API: POST /api/v1/locations/:id/products/:handle/validate { skuId, availabilityVersion }
+    API->>Res: resolveAvailability(tenant, product, rules)
+    Res-->>API: Current valid SKUs + current availabilityVersion
+    API-->>UI: 200 OK { valid, sku, availabilityVersion, availabilityChanged }
+```
 
 Rules and the catalog change over time, but a quote is made at one moment and
 bound later. Every response includes an `availabilityVersion`: a hash of the
