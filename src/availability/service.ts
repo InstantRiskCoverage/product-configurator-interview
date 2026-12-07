@@ -24,9 +24,14 @@ export async function loadTenant(
 	payload: Payload,
 	locationId: number,
 ): Promise<Tenant | null> {
-	const location = await payload
-		.findByID({ collection: "locations", id: locationId, depth: 2 })
-		.catch(() => null);
+	// `disableErrors` turns only "not found" into null. A database failure
+	// still throws, so callers answer 500 (retry) rather than 404 (gone).
+	const location = await payload.findByID({
+		collection: "locations",
+		id: locationId,
+		depth: 2,
+		disableErrors: true,
+	});
 	const organization =
 		location && typeof location.organization === "object"
 			? location.organization

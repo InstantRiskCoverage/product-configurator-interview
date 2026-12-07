@@ -46,9 +46,11 @@ export const ProductOptionValues: CollectionConfig = {
 					relationId(previousDoc?.productOption) !==
 						relationId(doc.productOption);
 				if (operation === "update" && changed) {
-					await refreshSkuLabels(req, {
-						productOptionValues: { in: [doc.id] },
-					});
+					await refreshSkuLabels(
+						req.payload,
+						{ productOptionValues: { in: [doc.id] } },
+						req,
+					);
 				}
 				return doc;
 			},

@@ -108,9 +108,13 @@ async function computeTenancy(
 	}
 
 	if (scope.level === "organization") {
-		const organization = await payload
-			.findByID({ collection: "organizations", id: scope.id, depth: 0, req })
-			.catch(() => null);
+		const organization = await payload.findByID({
+			collection: "organizations",
+			id: scope.id,
+			depth: 0,
+			disableErrors: true,
+			req,
+		});
 		if (!organization) return { scope, readable: EMPTY, manageable: EMPTY };
 		const locations = idsOf(
 			(
@@ -135,9 +139,13 @@ async function computeTenancy(
 		};
 	}
 
-	const location = await payload
-		.findByID({ collection: "locations", id: scope.id, depth: 1, req })
-		.catch(() => null);
+	const location = await payload.findByID({
+		collection: "locations",
+		id: scope.id,
+		depth: 1,
+		disableErrors: true,
+		req,
+	});
 	const organization =
 		location && typeof location.organization === "object"
 			? location.organization
@@ -175,8 +183,10 @@ export const tenantRead =
 	};
 
 /**
- * Products the customer's client is entitled to: those with an active
- * internal client-level rule that is not a block. Cached on the request.
+ * Products the customer's client is entitled to: those with an active internal
+ * client-level grant and no active internal client-level block. A client block
+ * stops the product at every location, so it wins over the grant, as it does
+ * in the resolver. Cached on the request.
  */
 export async function getEntitledProducts(
 	req: PayloadRequest,
@@ -194,15 +204,23 @@ export async function getEntitledProducts(
 					{ client: { equals: clientId } },
 					{ source: { equals: "internal" } },
 					{ status: { equals: "active" } },
-					{ mode: { not_equals: "block" } },
 				],
 			},
 			pagination: false,
 			depth: 0,
-			select: { product: true },
+			select: { product: true, mode: true },
 			req,
 		});
-		products = [...new Set(docs.map((doc) => doc.product as number))];
+		const blocked = new Set(
+			docs.filter((doc) => doc.mode === "block").map((doc) => doc.product),
+		);
+		products = [
+			...new Set(
+				docs
+					.filter((doc) => doc.mode !== "block" && !blocked.has(doc.product))
+					.map((doc) => doc.product as number),
+			),
+		];
 	}
 	req.context.entitledProducts = products;
 	return products;

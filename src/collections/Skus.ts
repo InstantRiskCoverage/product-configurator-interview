@@ -12,6 +12,10 @@ export const DUPLICATE_SKU_MESSAGE =
 export const combinationKey = (productId: number, valueIds: number[]): string =>
 	`${productId}:${[...valueIds].sort((a, b) => a - b).join(".")}`;
 
+/** Same IDs, in any order. */
+const sameIds = (a: number[], b: number[]) =>
+	a.length === b.length && combinationKey(0, a) === combinationKey(0, b);
+
 export const Skus: CollectionConfig = {
 	slug: "skus",
 	access: {
@@ -32,15 +36,6 @@ export const Skus: CollectionConfig = {
 		beforeValidate: [
 			async ({ data, originalDoc, operation, req }) => {
 				if (!data) return data;
-				// Only check when the SKU's makeup is being set or changed. Label
-				// refreshes re-save SKUs with no data and must not be blocked by
-				// an older SKU that predates these checks.
-				const touched =
-					operation === "create" ||
-					"product" in data ||
-					"productOptionValues" in data;
-				if (!touched) return data;
-
 				const productId = relationId(
 					"product" in data ? data.product : originalDoc?.product,
 				);
@@ -50,6 +45,19 @@ export const Skus: CollectionConfig = {
 						? data.productOptionValues
 						: originalDoc?.productOptionValues,
 				);
+
+				// Only check when the SKU's makeup actually changes, or when it
+				// has no combination key yet (the backfill). Payload passes the
+				// stored values along on every update, so "is the field in the
+				// data" is not enough: an older SKU that predates these checks
+				// must stay editable.
+				const unchanged =
+					operation === "update" &&
+					Boolean(originalDoc?.combinationKey) &&
+					productId === relationId(originalDoc?.product) &&
+					sameIds(valueIds, relationIds(originalDoc?.productOptionValues));
+				if (unchanged) return data;
+
 				await assertValidSkuValues(req, productId, valueIds);
 
 				// One SKU per combination of values. A unique column backs this

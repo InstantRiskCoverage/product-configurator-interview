@@ -22,7 +22,11 @@ export const Products: CollectionConfig = {
 			// SKU labels include the product title
 			async ({ doc, previousDoc, operation, req }) => {
 				if (operation === "update" && previousDoc?.title !== doc.title) {
-					await refreshSkuLabels(req, { product: { equals: doc.id } });
+					await refreshSkuLabels(
+						req.payload,
+						{ product: { equals: doc.id } },
+						req,
+					);
 				}
 				return doc;
 			},

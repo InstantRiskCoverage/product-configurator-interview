@@ -3,6 +3,7 @@ import { APIError } from "payload";
 import {
 	authenticated,
 	getCustomerTenancy,
+	getEntitledProducts,
 	internalOnly,
 	isCustomer,
 	isInternal,
@@ -75,8 +76,7 @@ export const AvailabilityRules: CollectionConfig = {
 			if (isInternal(req.user)) return true;
 			const tenancy = await getCustomerTenancy(req);
 			const inScope = tenancy ? scopeWhere(tenancy.readable) : false;
-			if (!inScope) return false;
-			return { and: [{ source: { equals: "customer" } }, inScope] };
+			return customerRulesWhere(req, inScope);
 		},
 		// Customers may create; the beforeValidate hook checks what they create.
 		create: authenticated,
@@ -123,6 +123,20 @@ export const AvailabilityRules: CollectionConfig = {
 
 				const productId = relationId(value("product"));
 				if (productId === null) return data; // `required` reports this
+
+				// Customers only write rules for products their client is
+				// entitled to. Otherwise the rule's label would reveal a product
+				// they cannot see. Checked when the product is set or changed.
+				if (
+					isCustomer(req.user) &&
+					productId !== relationId(originalDoc?.product) &&
+					!(await getEntitledProducts(req)).includes(productId)
+				) {
+					throw new APIError(
+						"You can only manage rules for products your client is entitled to.",
+						403,
+					);
+				}
 
 				// 3. Selections must belong to the product, and only make sense
 				//    for allowOnly / exclude
@@ -304,8 +318,29 @@ async function customerManagedRules(
 	if (isInternal(req.user)) return true;
 	const tenancy = await getCustomerTenancy(req);
 	const inScope = tenancy ? scopeWhere(tenancy.manageable) : false;
+	return customerRulesWhere(req, inScope);
+}
+
+/**
+ * Customer rules in the given scope, limited to products the customer's client
+ * is still entitled to. When the entitlement is revoked or the client is
+ * blocked, the product disappears for the customer, and so do their rules
+ * for it.
+ */
+async function customerRulesWhere(
+	req: Parameters<typeof getCustomerTenancy>[0],
+	inScope: Where | false,
+): Promise<Where | false> {
 	if (!inScope) return false;
-	return { and: [{ source: { equals: "customer" } }, inScope] };
+	const products = await getEntitledProducts(req);
+	if (products.length === 0) return false;
+	return {
+		and: [
+			{ source: { equals: "customer" } },
+			{ product: { in: products } },
+			inScope,
+		],
+	};
 }
 
 async function assertBelongsToProduct(

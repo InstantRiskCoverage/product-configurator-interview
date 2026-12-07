@@ -1,6 +1,7 @@
 import { REST_GET, REST_POST } from "@payloadcms/next/routes";
 import { getPayload, type Payload, ValidationError } from "payload";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { loadTenant } from "@/availability/service";
 import { isDuplicateRuleError } from "@/collections/AvailabilityRules";
 import { backfillSkuLabels } from "@/collections/skuLabels";
 import config from "@/payload.config";
@@ -1099,6 +1100,13 @@ describe("availability rules + configurator API", () => {
 				depth: 0,
 			});
 			expect(relabelled.label).toBe("Cap 2 — cap-black / cap-one");
+			// The malformed SKU's own label is refreshed too
+			const legacyAfter = await payload.findByID({
+				collection: "skus",
+				id: legacy.id,
+				depth: 0,
+			});
+			expect(legacyAfter.label).toMatch(/^Cap 2 — /);
 		});
 
 		it("options and values in use cannot be deleted or moved", async () => {
@@ -1213,6 +1221,181 @@ describe("availability rules + configurator API", () => {
 				where: { parent: { equals: c.allowBlack } },
 			});
 			expect(history.totalDocs).toBe(1);
+		});
+	});
+
+	describe("customer entitlement", () => {
+		// Client D, entitled to the tee, with a customer at its only location
+		const d = {} as {
+			client: number;
+			location: number;
+			entitlement: number;
+			customer: { user: User; key: string };
+		};
+
+		beforeAll(async () => {
+			const create = payload.create.bind(payload);
+			d.client = (
+				await create({
+					collection: "clients",
+					data: {
+						handle: "client-d",
+						title: "client-d",
+						status: "active",
+						legal_name: "d",
+						legal_address: "-",
+					},
+				})
+			).id;
+			const org = await create({
+				collection: "organizations",
+				data: {
+					handle: "d-main",
+					title: "d-main",
+					status: "active",
+					client: d.client,
+				},
+			});
+			d.location = (
+				await create({
+					collection: "locations",
+					data: {
+						title: "D1",
+						status: "active",
+						organization: org.id,
+						address: "-",
+					},
+				})
+			).id;
+			d.entitlement = (
+				await create({
+					collection: "availabilityRules",
+					data: {
+						client: d.client,
+						product: f.product,
+						source: "internal",
+						status: "active",
+						mode: "allowAll",
+					},
+				})
+			).id;
+			const doc = await create({
+				collection: "users",
+				data: {
+					email: "d1@test.local",
+					password: "pw-not-used",
+					enableAPIKey: true,
+					apiKey: "key-d1",
+					role: "customer",
+					location: d.location,
+				},
+			});
+			d.customer = {
+				user: { ...doc, collection: "users" } as User,
+				key: "key-d1",
+			};
+		});
+
+		// With nothing left to read, Payload refuses the list (403) rather
+		// than returning it empty; both mean "sees nothing".
+		const seen = async (collection: "products" | "availabilityRules") => {
+			try {
+				const { docs } = await payload.find({
+					collection,
+					...asCustomer(d.customer),
+					pagination: false,
+					depth: 0,
+				});
+				return docs.map((doc) => ("handle" in doc ? doc.handle : doc.id));
+			} catch (error) {
+				if ((error as { status?: number }).status === 403) return [];
+				throw error;
+			}
+		};
+		const productsSeen = () => seen("products");
+		const rulesSeen = () => seen("availabilityRules");
+
+		it("customers cannot write rules for products their client is not entitled to", async () => {
+			const attempt = (product: number) =>
+				api("POST", "/availabilityRules", {
+					apiKey: d.customer.key,
+					body: { location: d.location, product, mode: "block" },
+				});
+			const hidden = await attempt(f.other);
+			expect(hidden.status).toBe(403);
+			expect(JSON.stringify(hidden.body)).not.toContain("Mug");
+
+			const own = await attempt(f.product);
+			expect(own.status).toBe(201);
+			// Nor move an existing rule onto a product they cannot see
+			const moved = await payload
+				.update({
+					collection: "availabilityRules",
+					id: own.body.doc.id,
+					data: { product: f.other },
+					...asCustomer(d.customer),
+				})
+				.catch((error) => error);
+			expect(moved.status).toBe(403);
+			await payload.delete({
+				collection: "availabilityRules",
+				id: own.body.doc.id,
+			});
+		});
+
+		it("a client block or a revoked entitlement hides the product and the customer's rules for it", async () => {
+			const own = await payload.create({
+				collection: "availabilityRules",
+				data: {
+					location: d.location,
+					product: f.product,
+					mode: "block",
+				} as never,
+				...asCustomer(d.customer),
+			});
+			expect(await productsSeen()).toEqual(["tee"]);
+			expect(await rulesSeen()).toEqual([own.id]);
+
+			// An internal client block alongside the entitlement wins
+			const block = await payload.create({
+				collection: "availabilityRules",
+				data: {
+					client: d.client,
+					product: f.product,
+					source: "internal",
+					status: "active",
+					mode: "block",
+				},
+			});
+			expect(await productsSeen()).toEqual([]);
+			expect(await rulesSeen()).toEqual([]);
+			await payload.delete({ collection: "availabilityRules", id: block.id });
+			expect(await rulesSeen()).toEqual([own.id]);
+
+			// Revoking the entitlement hides them too
+			await payload.update({
+				collection: "availabilityRules",
+				id: d.entitlement,
+				data: { status: "archived" },
+			});
+			expect(await productsSeen()).toEqual([]);
+			expect(await rulesSeen()).toEqual([]);
+		});
+	});
+
+	describe("location lookup", () => {
+		it("reports a missing location as null, and lets database errors through", async () => {
+			expect(await loadTenant(payload, 987654)).toBeNull();
+			const spy = vi
+				.spyOn(payload.db, "findOne")
+				.mockRejectedValueOnce(new Error("database unavailable"));
+			try {
+				await expect(loadTenant(payload, f.locA1)).rejects.toThrow(
+					"database unavailable",
+				);
+			} finally {
+				spy.mockRestore();
+			}
 		});
 	});
 });

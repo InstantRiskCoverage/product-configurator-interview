@@ -124,9 +124,13 @@ Users have a `role`:
   - Can read: their tenant, its ancestors (read-only) and its descendants,
     and the catalog entries (products, options, values, SKUs) of products
     their client is entitled to. Other products stay hidden, so a customer
-    cannot list what other clients buy.
-  - Can manage: `customer` rules on their tenant and its descendants, through
-    the standard `/api/availabilityRules` API.
+    cannot list what other clients buy. "Entitled" means an active internal
+    client grant and no active internal client block: the block wins, as it
+    does in the resolver.
+  - Can manage: `customer` rules on their tenant and its descendants, for
+    entitled products only, through the standard `/api/availabilityRules`
+    API. If the entitlement is revoked or the client is blocked, their rules
+    for that product are hidden from them along with the product.
   - Cannot see internal rules (their `reason` may hold underwriting notes),
     change the catalog or tenants, create users, or change their own role or
     tenant.
@@ -181,6 +185,10 @@ when the column was added.
 - **Nothing is silently capped.** Every load uses `pagination: false` with no
   limit. A truncated rule list would make *more* SKUs available, so the system
   must never drop rules to save a query.
+- **Outages are not "not found".** Lookups only turn a missing record into a
+  404. If the database fails, the error surfaces as a 500, so a checkout can
+  retry instead of reading "this location is gone" and rejecting a valid
+  quote.
 
 ## Quotes and binding
 
@@ -259,9 +267,9 @@ of its values' titles changes. SKUs created before labels existed can be
 labelled with `pnpm backfill:skus`. APIs keep using SKU IDs.
 
 Rule labels ("Client → Product (source, mode)") are derived the same way and
-refreshed when a tenant or product is renamed. That refresh writes the label
-directly, without hooks or a new version, so rule history only shows real
-rule edits.
+refreshed when a tenant or product is renamed. Both refreshes write the label
+directly, without hooks: an older record that no longer passes validation is
+relabelled rather than skipped, and rule history only shows real rule edits.
 
 **Customer writes use the collection API.** There is no bespoke "upsert my
 preferences" endpoint. Access control on the collection is the single place
