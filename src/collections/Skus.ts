@@ -1,6 +1,7 @@
 import type { CollectionConfig } from "payload";
 import { authenticated, internalOnly } from "@/access/tenancy";
 import { relationId, relationIds } from "./common";
+import { buildSkuLabel } from "./skuLabels";
 
 export const Skus: CollectionConfig = {
 	slug: "skus",
@@ -33,29 +34,7 @@ export const Skus: CollectionConfig = {
 						: originalDoc?.productOptionValues,
 				);
 
-				const [product, valuesResult] = await Promise.all([
-					req.payload
-						.findByID({ collection: "products", id: productId, depth: 0, req })
-						.catch(() => null),
-					valueIds.length > 0
-						? req.payload.find({
-								collection: "productOptionValues",
-								where: { id: { in: valueIds } },
-								pagination: false,
-								depth: 0,
-								req,
-							})
-						: Promise.resolve({ docs: [] }),
-				]);
-
-				const valueTitles = valuesResult.docs
-					.map((doc) => doc.title)
-					.sort((a, b) => a.localeCompare(b));
-				const productTitle = product?.title ?? `Product ${productId}`;
-				data.label =
-					valueTitles.length > 0
-						? `${productTitle} — ${valueTitles.join(" / ")}`
-						: productTitle;
+				data.label = await buildSkuLabel(req, productId, valueIds);
 				return data;
 			},
 		],

@@ -24,10 +24,12 @@ erDiagram
     PRODUCTS ||--o{ SKUS : "has many"
     SKUS }o--o{ PRODUCT_OPTION_VALUES : "composed of"
 
-    CLIENTS ||--o{ AVAILABILITY_RULES : "client FK (nullable)"
-    ORGANIZATIONS ||--o{ AVAILABILITY_RULES : "organization FK (nullable)"
-    LOCATIONS ||--o{ AVAILABILITY_RULES : "location FK (nullable)"
+    CLIENTS |o--o{ AVAILABILITY_RULES : "client FK (nullable)"
+    ORGANIZATIONS |o--o{ AVAILABILITY_RULES : "organization FK (nullable)"
+    LOCATIONS |o--o{ AVAILABILITY_RULES : "location FK (nullable)"
     PRODUCTS ||--o{ AVAILABILITY_RULES : "product FK"
+    AVAILABILITY_RULES }o--o{ PRODUCT_OPTION_VALUES : "optionValues"
+    AVAILABILITY_RULES }o--o{ SKUS : "skus"
 
     AVAILABILITY_RULES {
         int id PK
@@ -170,6 +172,7 @@ sequenceDiagram
     Note over UI: User configures options; UI cross-filters SKUs locally
 
     UI->>API: POST /api/v1/locations/:id/products/:handle/validate { skuId, availabilityVersion }
+    API->>DB: Load tenant chain, active rules & product graph (current state)
     API->>Res: resolveAvailability(tenant, product, rules)
     Res-->>API: Current valid SKUs + current availabilityVersion
     API-->>UI: 200 OK { valid, sku, availabilityVersion, availabilityChanged }
@@ -209,6 +212,12 @@ every combination.
 and products by their existing handle. Adding a required unique `handle` to
 locations or a `skuCode` to SKUs would need a backfill of existing rows, so it
 was left for when there is a concrete need.
+
+**SKU labels are derived, not identifiers.** SKUs get a read-only `label`
+(e.g. "Moose T-Shirt — Black / Flat / Small", values in option order) so admin
+pickers are readable. It is rebuilt whenever a SKU, its product's title or one
+of its values' titles changes. SKUs created before labels existed can be
+labelled with `pnpm backfill:sku-labels`. APIs keep using SKU IDs.
 
 **Customer writes use the collection API.** There is no bespoke "upsert my
 preferences" endpoint. Access control on the collection is the single place

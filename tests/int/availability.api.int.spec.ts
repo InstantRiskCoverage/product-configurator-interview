@@ -2,6 +2,7 @@ import { REST_GET, REST_POST } from "@payloadcms/next/routes";
 import { getPayload, type Payload, ValidationError } from "payload";
 import { beforeAll, describe, expect, it } from "vitest";
 import { isDuplicateRuleError } from "@/collections/AvailabilityRules";
+import { backfillSkuLabels } from "@/collections/skuLabels";
 import config from "@/payload.config";
 import type { User } from "@/payload-types";
 
@@ -645,7 +646,67 @@ describe("availability rules + configurator API", () => {
 				id: f.sku["M-BLACK"],
 				depth: 0,
 			});
-			expect(sku.label).toBe("Tee — tee-black / tee-m");
+			// Values follow option order (size was created before colour)
+			expect(sku.label).toBe("Tee — tee-m / tee-black");
+		});
+
+		it("keeps SKU labels current when a product or value is renamed", async () => {
+			const label = async () =>
+				(
+					await payload.findByID({
+						collection: "skus",
+						id: f.sku["M-BLACK"],
+						depth: 0,
+					})
+				).label;
+			await payload.update({
+				collection: "products",
+				id: f.product,
+				data: { title: "Tee Shirt" },
+			});
+			await payload.update({
+				collection: "productOptionValues",
+				id: f.colour.BLACK,
+				data: { title: "Charcoal" },
+			});
+			try {
+				expect(await label()).toBe("Tee Shirt — tee-m / Charcoal");
+				// Every SKU of the product picks up the new product title
+				const red = await payload.findByID({
+					collection: "skus",
+					id: f.sku["S-RED"],
+					depth: 0,
+				});
+				expect(red.label).toBe("Tee Shirt — tee-s / tee-red");
+			} finally {
+				await payload.update({
+					collection: "products",
+					id: f.product,
+					data: { title: "Tee" },
+				});
+				await payload.update({
+					collection: "productOptionValues",
+					id: f.colour.BLACK,
+					data: { title: "tee-black" },
+				});
+			}
+			expect(await label()).toBe("Tee — tee-m / tee-black");
+		});
+
+		it("backfills labels on SKUs that predate them", async () => {
+			await payload.db.updateOne({
+				collection: "skus",
+				id: f.sku["S-BLACK"],
+				data: { label: null },
+			});
+			expect(await backfillSkuLabels(payload)).toBe(1);
+			const sku = await payload.findByID({
+				collection: "skus",
+				id: f.sku["S-BLACK"],
+				depth: 0,
+			});
+			expect(sku.label).toBe("Tee — tee-s / tee-black");
+			expect(await backfillSkuLabels(payload)).toBe(0);
 		});
 		it("allows one active rule per tenant, product, source and mode", async () => {
 			const duplicate = () =>

@@ -1,6 +1,12 @@
 import type { CollectionConfig } from "payload";
 import { authenticated, internalOnly } from "@/access/tenancy";
-import { generalStatusField, handleField, titleField } from "./common";
+import {
+	generalStatusField,
+	handleField,
+	relationId,
+	titleField,
+} from "./common";
+import { refreshSkuLabels } from "./skuLabels";
 
 export const ProductOptionValues: CollectionConfig = {
 	slug: "productOptionValues",
@@ -12,6 +18,23 @@ export const ProductOptionValues: CollectionConfig = {
 	},
 	admin: {
 		useAsTitle: "title",
+	},
+	hooks: {
+		afterChange: [
+			// SKU labels include value titles, ordered by option
+			async ({ doc, previousDoc, operation, req }) => {
+				const changed =
+					previousDoc?.title !== doc.title ||
+					relationId(previousDoc?.productOption) !==
+						relationId(doc.productOption);
+				if (operation === "update" && changed) {
+					await refreshSkuLabels(req, {
+						productOptionValues: { in: [doc.id] },
+					});
+				}
+				return doc;
+			},
+		],
 	},
 	fields: [
 		titleField,
