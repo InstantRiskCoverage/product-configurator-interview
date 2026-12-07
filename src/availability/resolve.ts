@@ -104,6 +104,10 @@ export interface ResolvedOption {
 	id: number;
 	handle: string;
 	title: string;
+	/** Only one value is left, so the customer has nothing to choose. */
+	locked: boolean;
+	/** The value to preselect: the only one left when locked, otherwise null. */
+	defaultValueId: number | null;
 	values: ResolvedValue[];
 }
 
@@ -200,16 +204,23 @@ export function resolveAvailability(
 		});
 	}
 
-	const options: ResolvedOption[] = product.options
-		.map((option) => ({
-			id: option.id,
-			handle: option.handle,
-			title: option.title,
-			values: option.values
-				.filter((value) => survivingValueIds.has(value.id))
-				.map(({ id, handle, title }) => ({ id, handle, title })),
-		}))
-		.filter((option) => option.values.length > 0);
+	const options: ResolvedOption[] = product.options.flatMap((option) => {
+		const values = option.values
+			.filter((value) => survivingValueIds.has(value.id))
+			.map(({ id, handle, title }) => ({ id, handle, title }));
+		if (values.length === 0) return [];
+		const locked = values.length === 1;
+		return [
+			{
+				id: option.id,
+				handle: option.handle,
+				title: option.title,
+				locked,
+				defaultValueId: locked ? values[0].id : null,
+				values,
+			},
+		];
+	});
 
 	return {
 		available: skus.length > 0,

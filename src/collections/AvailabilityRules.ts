@@ -1,5 +1,5 @@
 import type { CollectionConfig, Where } from "payload";
-import { APIError } from "payload";
+import { APIError, ValidationError } from "payload";
 import {
 	authenticated,
 	getCustomerTenancy,
@@ -42,6 +42,18 @@ const SELECTION_MODES: ReadonlySet<string> = new Set(["allowOnly", "exclude"]);
 
 const usesSelection = (data: { mode?: string } | undefined) =>
 	SELECTION_MODES.has(data?.mode ?? "");
+
+export const DUPLICATE_RULE_MESSAGE =
+	"An active rule with the same tenant, product, source and mode already exists. Edit or archive it instead.";
+
+/** True for the database's unique-constraint error on `uniqueKey`. */
+export const isDuplicateRuleError = (error: unknown): boolean => {
+	if (!(error instanceof ValidationError)) return false;
+	const errors = (error.data as { errors?: Array<{ path?: string }> })?.errors;
+	return Boolean(
+		errors?.some((e) => e.path === "uniqueKey" || e.path === "unique_key"),
+	);
+};
 
 const filterByProduct =
 	(path: string) =>
@@ -130,13 +142,15 @@ export const AvailabilityRules: CollectionConfig = {
 					await assertBelongsToProduct(req, productId, optionValueIds, skuIds);
 				}
 
-				// 4. One active rule per (scope, product, source), enforced by a
-				//    unique column so concurrent writes cannot both succeed
+				// 4. One active rule per (scope, product, source, mode), enforced by
+				//    a unique column so concurrent writes cannot both succeed. Rules
+				//    of different modes combine cleanly, so the same author may keep
+				//    e.g. an allowOnly and an exclude side by side.
 				const source = (value("source") ?? "internal") as string;
 				const status = (value("status") ?? "active") as string;
 				data.uniqueKey =
 					status === "active"
-						? `${scope.level}:${scope.id}|product:${productId}|${source}`
+						? `${scope.level}:${scope.id}|product:${productId}|${source}|${mode}`
 						: null;
 
 				if (data.uniqueKey) {
@@ -157,7 +171,7 @@ export const AvailabilityRules: CollectionConfig = {
 					});
 					if (clash.totalDocs > 0) {
 						throw new APIError(
-							`An active ${source} rule already exists for this ${scope.level} and product (rule ${clash.docs[0].id}). Edit or archive it instead.`,
+							`${DUPLICATE_RULE_MESSAGE} (rule ${clash.docs[0].id})`,
 							409,
 						);
 					}
@@ -165,6 +179,18 @@ export const AvailabilityRules: CollectionConfig = {
 
 				return data;
 			},
+		],
+		// If two writes race past the check above, the unique column rejects the
+		// second one with a generic "Value must be unique" validation error.
+		// Report it over the REST API as the same 409 the check returns.
+		afterError: [
+			({ error }) =>
+				isDuplicateRuleError(error)
+					? {
+							status: 409,
+							response: { errors: [{ message: DUPLICATE_RULE_MESSAGE }] },
+						}
+					: undefined,
 		],
 		beforeChange: [
 			async ({ data, originalDoc, req }) => {

@@ -1,6 +1,7 @@
 import { REST_GET, REST_POST } from "@payloadcms/next/routes";
-import { getPayload, type Payload } from "payload";
+import { getPayload, type Payload, ValidationError } from "payload";
 import { beforeAll, describe, expect, it } from "vitest";
+import { isDuplicateRuleError } from "@/collections/AvailabilityRules";
 import config from "@/payload.config";
 import type { User } from "@/payload-types";
 
@@ -306,11 +307,11 @@ describe("availability rules + configurator API", () => {
 				400,
 			);
 
-			const version = ok.body.rulesVersion;
+			const version = ok.body.availabilityVersion;
 			const same = await api("POST", path, {
-				body: { skuId: f.sku["M-RED"], rulesVersion: version },
+				body: { skuId: f.sku["M-RED"], availabilityVersion: version },
 			});
-			expect(same.body.rulesChanged).toBe(false);
+			expect(same.body.availabilityChanged).toBe(false);
 
 			await payload.update({
 				collection: "availabilityRules",
@@ -318,9 +319,62 @@ describe("availability rules + configurator API", () => {
 				data: { reason: "Updated note" },
 			});
 			const changed = await api("POST", path, {
-				body: { skuId: f.sku["M-RED"], rulesVersion: version },
+				body: { skuId: f.sku["M-RED"], availabilityVersion: version },
 			});
-			expect(changed.body).toMatchObject({ valid: true, rulesChanged: true });
+			expect(changed.body).toMatchObject({
+				valid: true,
+				availabilityChanged: true,
+			});
+		});
+
+		it("reports catalog changes in availabilityVersion, not just rule edits", async () => {
+			const path = `/v1/locations/${f.locA1}/products/tee/validate`;
+			const before = await api("POST", path, {
+				body: { skuId: f.sku["M-BLACK"] },
+			});
+			const version = before.body.availabilityVersion;
+
+			// Archiving an option value removes SKUs without touching any rule
+			await payload.update({
+				collection: "productOptionValues",
+				id: f.colour.RED,
+				data: { status: "archived" },
+			});
+			try {
+				const after = await api("POST", path, {
+					body: { skuId: f.sku["M-RED"], availabilityVersion: version },
+				});
+				expect(after.body).toMatchObject({
+					valid: false,
+					availabilityChanged: true,
+				});
+			} finally {
+				await payload.update({
+					collection: "productOptionValues",
+					id: f.colour.RED,
+					data: { status: "active" },
+				});
+			}
+
+			const restored = await api("POST", path, {
+				body: { skuId: f.sku["M-BLACK"], availabilityVersion: version },
+			});
+			expect(restored.body.availabilityChanged).toBe(false);
+		});
+
+		it("marks options with a single remaining value as locked", async () => {
+			const res = await api("GET", `/v1/locations/${f.locA1}/products/tee`);
+			const byHandle = Object.fromEntries(
+				res.body.options.map((o: { handle: string }) => [o.handle, o]),
+			);
+			expect(byHandle["tee-size"]).toMatchObject({
+				locked: true,
+				defaultValueId: f.size.M,
+			});
+			expect(byHandle["tee-colour"]).toMatchObject({
+				locked: false,
+				defaultValueId: null,
+			});
 		});
 	});
 
@@ -552,7 +606,7 @@ describe("availability rules + configurator API", () => {
 	});
 
 	describe("rule integrity", () => {
-		it("allows one active rule per tenant, product and source", async () => {
+		it("allows one active rule per tenant, product, source and mode", async () => {
 			const duplicate = () =>
 				payload.create({
 					collection: "availabilityRules",
@@ -565,6 +619,22 @@ describe("availability rules + configurator API", () => {
 					},
 				});
 			await expect(duplicate()).rejects.toMatchObject({ status: 409 });
+
+			// A different mode from the same author is fine: rules combine
+			const exclude = await payload.create({
+				collection: "availabilityRules",
+				data: {
+					client: f.clientA,
+					product: f.product,
+					source: "internal",
+					mode: "exclude",
+					optionValues: [f.colour.RED],
+					status: "active",
+				},
+			});
+			const res = await api("GET", `/v1/locations/${f.locA2}/products/tee`);
+			expect(res.body.skus).toHaveLength(2); // both sizes, black only
+			await payload.delete({ collection: "availabilityRules", id: exclude.id });
 
 			// A draft does not count, and neither does the other source
 			await payload.create({
@@ -603,6 +673,39 @@ describe("availability rules + configurator API", () => {
 				});
 			const results = await Promise.allSettled([make(), make(), make()]);
 			expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+		});
+
+		it("reports a duplicate that slips past the check as 409 over REST", async () => {
+			const create = () =>
+				api("POST", "/availabilityRules", {
+					apiKey: f.internal.key,
+					body: {
+						organization: f.orgAEast,
+						product: f.product,
+						source: "internal",
+						mode: "allowAll",
+						status: "active",
+					},
+				});
+			const statuses = (await Promise.all([create(), create(), create()])).map(
+				(r) => r.status,
+			);
+			expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+			expect(statuses.filter((s) => s !== 201)).toEqual([409, 409]);
+		});
+
+		it("recognises the database's unique-key error", () => {
+			const dbError = new ValidationError({
+				collection: "availabilityRules",
+				errors: [{ message: "Value must be unique", path: "uniqueKey" }],
+			});
+			expect(isDuplicateRuleError(dbError)).toBe(true);
+			const other = new ValidationError({
+				collection: "availabilityRules",
+				errors: [{ message: "Value must be unique", path: "title" }],
+			});
+			expect(isDuplicateRuleError(other)).toBe(false);
+			expect(isDuplicateRuleError(new Error("boom"))).toBe(false);
 		});
 
 		it("rejects selections from another product and empty selections", async () => {

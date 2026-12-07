@@ -71,7 +71,7 @@ export const listLocationProducts: Endpoint = {
 		return Response.json({
 			location: locationJson(result.tenant),
 			products: result.products.map(
-				({ product, resolution, rulesVersion }) => ({
+				({ product, resolution, availabilityVersion }) => ({
 					id: product.id,
 					handle: product.handle,
 					title: product.title,
@@ -80,9 +80,10 @@ export const listLocationProducts: Endpoint = {
 					options: resolution.options.map((option) => ({
 						handle: option.handle,
 						title: option.title,
+						locked: option.locked,
 						valueCount: option.values.length,
 					})),
-					rulesVersion,
+					availabilityVersion,
 				}),
 			),
 		});
@@ -111,7 +112,7 @@ export const getLocationProductEndpoint: Endpoint = {
 			return notFound("Product not available at this location.");
 		}
 
-		const { tenant, product, resolution, rulesVersion } = result;
+		const { tenant, product, resolution, availabilityVersion } = result;
 		return Response.json({
 			location: locationJson(tenant),
 			product: {
@@ -123,7 +124,7 @@ export const getLocationProductEndpoint: Endpoint = {
 			available: resolution.available,
 			options: resolution.options,
 			skus: resolution.skus,
-			rulesVersion,
+			availabilityVersion,
 			...(explain ? { explain: explainJson(resolution) } : {}),
 		});
 	},
@@ -136,7 +137,7 @@ export const validateLocationSku: Endpoint = {
 		const explain = checkExplain(req);
 		if (explain instanceof Response) return explain;
 
-		let body: { skuId?: unknown; rulesVersion?: unknown };
+		let body: { skuId?: unknown; availabilityVersion?: unknown };
 		try {
 			body = (await req.json?.()) ?? {};
 		} catch {
@@ -160,15 +161,18 @@ export const validateLocationSku: Endpoint = {
 					);
 		if (!result) return notFound("Product not available at this location.");
 
-		const { resolution, rulesVersion } = result;
+		const { resolution, availabilityVersion } = result;
 		const skuId = body.skuId;
 		const sku = resolution.skus.find((s) => s.id === skuId) ?? null;
 		return Response.json({
 			valid: sku !== null,
 			sku,
-			rulesVersion,
-			...(typeof body.rulesVersion === "string"
-				? { rulesChanged: body.rulesVersion !== rulesVersion }
+			availabilityVersion,
+			...(typeof body.availabilityVersion === "string"
+				? {
+						availabilityChanged:
+							body.availabilityVersion !== availabilityVersion,
+					}
 				: {}),
 			...(explain
 				? {

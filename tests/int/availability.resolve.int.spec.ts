@@ -146,6 +146,15 @@ describe("resolveAvailability", () => {
 		expect(
 			result.options.find((o) => o.handle === "size")?.values,
 		).toHaveLength(2);
+		// One colour left: nothing to choose, so it is locked and preselected
+		expect(result.options.find((o) => o.handle === "colour")).toMatchObject({
+			locked: true,
+			defaultValueId: COLOUR.BLACK,
+		});
+		expect(result.options.find((o) => o.handle === "size")).toMatchObject({
+			locked: false,
+			defaultValueId: null,
+		});
 	});
 
 	it("a lower tier cannot widen an allowOnly above it", () => {

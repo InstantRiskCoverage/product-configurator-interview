@@ -115,10 +115,13 @@ How availability is worked out (`src/availability/resolve.ts`, a pure function):
    and a SKU must pass all of them. Rules only remove SKUs, so a lower tier or a
    customer can never widen what IRC allowed, and rule order does not matter.
 3. Options and values are derived from the SKUs that survive, so the
-   configurator never offers a value that leads to no SKU.
+   configurator never offers a value that leads to no SKU. An option with only
+   one value left comes back as `locked`, with that value as `defaultValueId`.
 
-Only one active rule may exist per tenant, product and source. This is enforced
-by a unique database column, not just a hook.
+Only one active rule may exist per tenant, product, source and mode. This is
+enforced by a unique database column, not just a hook.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design decisions and trade-offs.
 
 ### Who can do what
 
@@ -133,16 +136,18 @@ rules, edit the catalog or tenants, or change their own role.
 | Endpoint | Returns |
 | --- | --- |
 | `GET /api/v1/locations/:locationId/products` | Products the location can sell, with SKU and option counts. |
-| `GET /api/v1/locations/:locationId/products/:productHandle` | Available options and values, the SKU matrix, and a `rulesVersion`. |
-| `POST /api/v1/locations/:locationId/products/:productHandle/validate` | `{ skuId, rulesVersion? }` → whether the SKU can be sold, and `rulesChanged` if the rules changed since `rulesVersion`. |
+| `GET /api/v1/locations/:locationId/products/:productHandle` | Available options and values, the SKU matrix, and an `availabilityVersion`. |
+| `POST /api/v1/locations/:locationId/products/:productHandle/validate` | `{ skuId, availabilityVersion? }` → whether the SKU can be sold, and `availabilityChanged` if anything changed since `availabilityVersion`. |
 
 These endpoints are public and return only resolved availability. A product that
 exists but is not sold at the location gets the same 404 as one that does not
 exist. Internal users can add `?explain=true` to see which rule removed what,
 and why.
 
-`rulesVersion` is a hash of the rules that applied. Store it with a quote and
-send it back at bind time to find out whether the rules changed in between.
+`availabilityVersion` is a hash of the rules that applied and of the SKUs that
+came out available. Store it with a quote and send it back at bind time to find
+out whether a rule or the catalog changed in between (for example, a SKU or
+option value was archived).
 
 ### Tests
 

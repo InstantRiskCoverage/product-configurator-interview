@@ -181,25 +181,56 @@ export async function loadCatalog(
 }
 
 /**
- * A short hash of the rules that applied. Store it with a quote; if it differs
- * at bind time, the rules changed in between and the selection should be
- * re-validated or the quote re-issued.
+ * A short hash of everything that decides what can be sold: the rules that
+ * applied (id and last edit) and the SKUs that came out available, with their
+ * option values. Store it with a quote; if it differs at bind time, either a
+ * rule or the catalog changed in between (for example a SKU or option value
+ * was archived), and the selection should be checked again.
  */
-export function rulesVersion(
+export function availabilityVersion(
 	rules: Array<{ id: number; updatedAt: string }>,
+	resolution: Resolution,
 ): string {
-	const key = rules
+	const ruleKey = rules
 		.map((rule) => `${rule.id}@${rule.updatedAt}`)
 		.sort()
 		.join(",");
-	return createHash("sha256").update(key).digest("hex").slice(0, 16);
+	const skuKey = resolution.skus
+		.map(
+			(sku) =>
+				`${sku.id}=${[...sku.optionValueIds].sort((a, b) => a - b).join(".")}`,
+		)
+		.sort()
+		.join(",");
+	return createHash("sha256")
+		.update(`rules:${ruleKey}|skus:${skuKey}`)
+		.digest("hex")
+		.slice(0, 16);
+}
+
+/** Resolves one product and computes its availability version. */
+function resolveWithVersion(
+	tenant: Tenant,
+	product: CatalogProduct,
+	rules: Array<Rule & { updatedAt: string }>,
+): LocationProduct {
+	const resolution = resolveAvailability(tenant, product, rules);
+	return {
+		tenant,
+		product,
+		resolution,
+		availabilityVersion: availabilityVersion(
+			applicableRules(tenant, product.id, rules),
+			resolution,
+		),
+	};
 }
 
 export interface LocationProduct {
 	tenant: Tenant;
 	product: CatalogProduct;
 	resolution: Resolution;
-	rulesVersion: string;
+	availabilityVersion: string;
 }
 
 /** All products a location can sell. */
@@ -233,17 +264,8 @@ export async function getLocationProducts(
 	const products = productDocs.flatMap((doc) => {
 		const product = catalog.get(doc.id);
 		if (!product) return [];
-		const resolution = resolveAvailability(tenant, product, rules);
-		if (!resolution.available) return [];
-		const used = applicableRules(tenant, product.id, rules);
-		return [
-			{
-				tenant,
-				product,
-				resolution,
-				rulesVersion: rulesVersion(used),
-			},
-		];
+		const resolved = resolveWithVersion(tenant, product, rules);
+		return resolved.resolution.available ? [resolved] : [];
 	});
 	return { tenant, products };
 }
@@ -273,10 +295,5 @@ export async function getLocationProduct(
 	const product = catalog.get(productDoc.id);
 	if (!product) return null;
 
-	return {
-		tenant,
-		product,
-		resolution: resolveAvailability(tenant, product, rules),
-		rulesVersion: rulesVersion(applicableRules(tenant, product.id, rules)),
-	};
+	return resolveWithVersion(tenant, product, rules);
 }
