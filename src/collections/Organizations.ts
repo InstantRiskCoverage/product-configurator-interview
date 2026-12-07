@@ -1,8 +1,15 @@
 import type { CollectionConfig } from "payload";
+import { internalOnly, tenantRead } from "@/access/tenancy";
 import { generalStatusField, handleField, titleField } from "./common";
 
 export const Organizations: CollectionConfig = {
 	slug: "organizations",
+	access: {
+		read: tenantRead("organizations"),
+		create: internalOnly,
+		update: internalOnly,
+		delete: internalOnly,
+	},
 	admin: {
 		useAsTitle: "title",
 	},
@@ -21,6 +28,13 @@ export const Organizations: CollectionConfig = {
 			name: "locations",
 			type: "join",
 			collection: "locations",
+			on: "organization",
+		},
+		{
+			name: "availabilityRules",
+			label: "Availability Rules",
+			type: "join",
+			collection: "availabilityRules",
 			on: "organization",
 		},
 	],

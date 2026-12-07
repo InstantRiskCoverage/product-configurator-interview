@@ -76,6 +76,7 @@ export interface Config {
     productOptions: ProductOption;
     productOptionValues: ProductOptionValue;
     skus: Skus;
+    availabilityRules: AvailabilityRule;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -84,13 +85,19 @@ export interface Config {
   collectionsJoins: {
     clients: {
       organizations: 'organizations';
+      availabilityRules: 'availabilityRules';
     };
     organizations: {
       locations: 'locations';
+      availabilityRules: 'availabilityRules';
+    };
+    locations: {
+      availabilityRules: 'availabilityRules';
     };
     products: {
       options: 'productOptions';
       skus: 'skus';
+      availabilityRules: 'availabilityRules';
     };
     productOptions: {
       values: 'productOptionValues';
@@ -109,6 +116,7 @@ export interface Config {
     productOptions: ProductOptionsSelect<false> | ProductOptionsSelect<true>;
     productOptionValues: ProductOptionValuesSelect<false> | ProductOptionValuesSelect<true>;
     skus: SkusSelect<false> | SkusSelect<true>;
+    availabilityRules: AvailabilityRulesSelect<false> | AvailabilityRulesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -154,6 +162,16 @@ export interface UserAuthOperations {
  */
 export interface User {
   id: number;
+  /**
+   * Internal users manage everything. Customers see and manage only their own part of the tenant tree.
+   */
+  role?: ('internal' | 'customer') | null;
+  /**
+   * Customers only: the single client, organization or location this user belongs to.
+   */
+  client?: (number | null) | Client;
+  organization?: (number | null) | Organization;
+  location?: (number | null) | Location;
   updatedAt: string;
   createdAt: string;
   enableAPIKey?: boolean | null;
@@ -180,25 +198,6 @@ export interface User {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "media".
- */
-export interface Media {
-  id: number;
-  alt: string;
-  updatedAt: string;
-  createdAt: string;
-  url?: string | null;
-  thumbnailURL?: string | null;
-  filename?: string | null;
-  mimeType?: string | null;
-  filesize?: number | null;
-  width?: number | null;
-  height?: number | null;
-  focalX?: number | null;
-  focalY?: number | null;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "clients".
  */
 export interface Client {
@@ -210,6 +209,11 @@ export interface Client {
   legal_address: string;
   organizations?: {
     docs?: (number | Organization)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  availabilityRules?: {
+    docs?: (number | AvailabilityRule)[];
     hasNextPage?: boolean;
     totalDocs?: number;
   };
@@ -231,6 +235,11 @@ export interface Organization {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
+  availabilityRules?: {
+    docs?: (number | AvailabilityRule)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   updatedAt: string;
   createdAt: string;
 }
@@ -244,6 +253,52 @@ export interface Location {
   status: 'draft' | 'active' | 'archived';
   organization: number | Organization;
   address: string;
+  availabilityRules?: {
+    docs?: (number | AvailabilityRule)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Connects clients, organizations and locations to products. Rules only ever narrow what is available.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "availabilityRules".
+ */
+export interface AvailabilityRule {
+  id: number;
+  label?: string | null;
+  /**
+   * Set exactly one: the tenant this rule applies to.
+   */
+  client?: (number | null) | Client;
+  organization?: (number | null) | Organization;
+  location?: (number | null) | Location;
+  product: number | Product;
+  /**
+   * Forced to Customer for customer users.
+   */
+  source: 'internal' | 'customer';
+  status: 'draft' | 'active' | 'archived';
+  /**
+   * An internal client-level rule (any mode but Block) is what makes a product available to a client at all.
+   */
+  mode: 'allowAll' | 'allowOnly' | 'exclude' | 'block';
+  /**
+   * Allow only: for each option you pick values for, a SKU must use one of them (other options are untouched). Exclude: SKUs using any of these values are removed.
+   */
+  optionValues?: (number | ProductOptionValue)[] | null;
+  /**
+   * Allow only: SKUs must be in this list. Exclude: these SKUs are removed.
+   */
+  skus?: (number | Skus)[] | null;
+  /**
+   * Why this rule exists. Shown to internal users only (explain mode), never to end users.
+   */
+  reason?: string | null;
+  uniqueKey?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -272,6 +327,11 @@ export interface Product {
   };
   skus?: {
     docs?: (number | Skus)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  availabilityRules?: {
+    docs?: (number | AvailabilityRule)[];
     hasNextPage?: boolean;
     totalDocs?: number;
   };
@@ -324,6 +384,25 @@ export interface Skus {
   productOptionValues?: (number | ProductOptionValue)[] | null;
   updatedAt: string;
   createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "media".
+ */
+export interface Media {
+  id: number;
+  alt: string;
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  focalX?: number | null;
+  focalY?: number | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -384,6 +463,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'skus';
         value: number | Skus;
+      } | null)
+    | ({
+        relationTo: 'availabilityRules';
+        value: number | AvailabilityRule;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -432,6 +515,10 @@ export interface PayloadMigration {
  * via the `definition` "users_select".
  */
 export interface UsersSelect<T extends boolean = true> {
+  role?: T;
+  client?: T;
+  organization?: T;
+  location?: T;
   updatedAt?: T;
   createdAt?: T;
   enableAPIKey?: T;
@@ -483,6 +570,7 @@ export interface ClientsSelect<T extends boolean = true> {
   legal_name?: T;
   legal_address?: T;
   organizations?: T;
+  availabilityRules?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -496,6 +584,7 @@ export interface OrganizationsSelect<T extends boolean = true> {
   title?: T;
   client?: T;
   locations?: T;
+  availabilityRules?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -508,6 +597,7 @@ export interface LocationsSelect<T extends boolean = true> {
   status?: T;
   organization?: T;
   address?: T;
+  availabilityRules?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -522,6 +612,7 @@ export interface ProductsSelect<T extends boolean = true> {
   attributes?: T;
   options?: T;
   skus?: T;
+  availabilityRules?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -558,6 +649,26 @@ export interface ProductOptionValuesSelect<T extends boolean = true> {
 export interface SkusSelect<T extends boolean = true> {
   product?: T;
   productOptionValues?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "availabilityRules_select".
+ */
+export interface AvailabilityRulesSelect<T extends boolean = true> {
+  label?: T;
+  client?: T;
+  organization?: T;
+  location?: T;
+  product?: T;
+  source?: T;
+  status?: T;
+  mode?: T;
+  optionValues?: T;
+  skus?: T;
+  reason?: T;
+  uniqueKey?: T;
   updatedAt?: T;
   createdAt?: T;
 }

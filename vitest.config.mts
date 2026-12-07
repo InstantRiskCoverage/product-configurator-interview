@@ -7,6 +7,11 @@ export default defineConfig({
 	test: {
 		environment: "jsdom",
 		setupFiles: ["./vitest.setup.ts"],
+		globalSetup: ["./tests/globalSetup.ts"],
 		include: ["tests/int/**/*.int.spec.ts"],
+		// Integration tests share one throwaway database.
+		fileParallelism: false,
+		// Never touch the development database: dotenv does not override this.
+		env: { DATABASE_URL: "file:./.vitest/test.db" },
 	},
 });

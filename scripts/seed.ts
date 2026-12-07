@@ -1,5 +1,6 @@
 import { getPayload } from "payload";
 import config from "../src/payload.config.js";
+import type { AvailabilityRule } from "../src/payload-types.js";
 import "dotenv/config";
 
 /**
@@ -282,16 +283,18 @@ async function seed(): Promise<void> {
 	summary.organizations = organizationsData.length;
 
 	// Locations
+	const locationIdByTitle = new Map<string, number>();
 	for (const location of locationsData) {
 		const { title, status, organizationHandle, address } = location;
 		const organizationId = organizationIdByHandle.get(organizationHandle);
 		if (!organizationId) {
 			throw new Error(`Unknown organization handle: ${organizationHandle}`);
 		}
-		await payload.create({
+		const doc = await payload.create({
 			collection: "locations",
 			data: { title, status, organization: organizationId, address },
 		});
+		locationIdByTitle.set(title, doc.id);
 	}
 	summary.locations = locationsData.length;
 
@@ -358,6 +361,71 @@ async function seed(): Promise<void> {
 		});
 	}
 	summary.skus = skusData.length;
+
+	// Availability rules: connect tenants to the catalog
+	const id = <T>(map: Map<string, T>, key: string): T => {
+		const value = map.get(key);
+		if (value === undefined) throw new Error(`Unknown seed key: ${key}`);
+		return value;
+	};
+	const moose = id(productIdByHandle, "moose-tshirt");
+	const value = (handle: string) => id(productOptionValueIdByHandle, handle);
+
+	type SeedRule = Pick<AvailabilityRule, "source" | "mode" | "reason"> &
+		Partial<
+			Pick<
+				AvailabilityRule,
+				"client" | "organization" | "location" | "optionValues"
+			>
+		>;
+	const rulesData: SeedRule[] = [
+		{
+			// Entitlement: Maple & Birch may sell the full Moose T-Shirt range
+			client: id(clientIdByHandle, "maple-birch"),
+			source: "internal",
+			mode: "allowAll",
+			reason: "Contracted for the full Moose T-Shirt range.",
+		},
+		{
+			// The outlet store only stocks the flat style
+			location: id(locationIdByTitle, "Maple & Birch - Outlet Store 1"),
+			source: "customer",
+			mode: "allowOnly",
+			optionValues: [value("moose-tshirt-style-flat")],
+			reason: "Outlet carries Flat style only.",
+		},
+		{
+			// Entitlement: Harbour St may sell black Moose T-Shirts only
+			client: id(clientIdByHandle, "harbor"),
+			source: "internal",
+			mode: "allowOnly",
+			optionValues: [value("moose-tshirt-colour-black")],
+			reason: "Contract covers the black colourway only.",
+		},
+		{
+			// Canada West does not sell small sizes
+			organization: id(organizationIdByHandle, "harbour-st-west"),
+			source: "internal",
+			mode: "exclude",
+			optionValues: [value("moose-tshirt-size-s")],
+			reason: "No small sizes in the western region.",
+		},
+		{
+			// The Harbour St outlet is not selling the product at all
+			location: id(locationIdByTitle, "Harbour St - Outlet Store"),
+			source: "customer",
+			mode: "block",
+			reason: "Outlet is not carrying the Moose T-Shirt.",
+		},
+	];
+
+	for (const rule of rulesData) {
+		await payload.create({
+			collection: "availabilityRules",
+			data: { ...rule, product: moose, status: "active" },
+		});
+	}
+	summary.availabilityRules = rulesData.length;
 
 	console.log("Seed complete:");
 	for (const [collection, count] of Object.entries(summary)) {

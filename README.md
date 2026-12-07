@@ -92,6 +92,63 @@ for details on how to extend this functionality.
   and manual resizing to help you manage your pictures.
 
 
+## Solution: availability rules
+
+Tenants are connected to the catalog by **availability rules**
+(`src/collections/AvailabilityRules.ts`). A rule targets exactly one client,
+organization or location, one product, and has a `source` (`internal` for IRC
+staff, `customer` for the client's own preferences) and a `mode`:
+
+| Mode        | Effect                                                                 |
+| ----------- | ---------------------------------------------------------------------- |
+| `allowAll`  | No narrowing. An internal client rule like this entitles the client.  |
+| `allowOnly` | For each option it lists values for, SKUs must use one of them; and/or SKUs must be in its SKU list. |
+| `exclude`   | Removes SKUs that use any listed value, and any listed SKU.            |
+| `block`     | Product is not available here or below.                               |
+
+How availability is worked out (`src/availability/resolve.ts`, a pure function):
+
+1. A product is only available under a client with an active **internal
+   client-level rule** for it, and while the client, organization, location and
+   product are all active. New products never leak to existing clients.
+2. Every active rule on the location's client, organization and location applies,
+   and a SKU must pass all of them. Rules only remove SKUs, so a lower tier or a
+   customer can never widen what IRC allowed, and rule order does not matter.
+3. Options and values are derived from the SKUs that survive, so the
+   configurator never offers a value that leads to no SKU.
+
+Only one active rule may exist per tenant, product and source. This is enforced
+by a unique database column, not just a hook.
+
+### Who can do what
+
+Users have a `role`. `internal` users manage everything. `customer` users are
+bound to one client, organization or location: they can read that part of the
+tenant tree and create, edit and delete their own `customer` rules within it,
+through the standard `/api/availabilityRules` API. They cannot see internal
+rules, edit the catalog or tenants, or change their own role.
+
+### API for end users
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/v1/locations/:locationId/products` | Products the location can sell, with SKU and option counts. |
+| `GET /api/v1/locations/:locationId/products/:productHandle` | Available options and values, the SKU matrix, and a `rulesVersion`. |
+| `POST /api/v1/locations/:locationId/products/:productHandle/validate` | `{ skuId, rulesVersion? }` → whether the SKU can be sold, and `rulesChanged` if the rules changed since `rulesVersion`. |
+
+These endpoints are public and return only resolved availability. A product that
+exists but is not sold at the location gets the same 404 as one that does not
+exist. Internal users can add `?explain=true` to see which rule removed what,
+and why.
+
+`rulesVersion` is a hash of the rules that applied. Store it with a quote and
+send it back at bind time to find out whether the rules changed in between.
+
+### Tests
+
+`pnpm test:int` runs against a throwaway database in `.vitest/`, so it never
+touches your development database.
+
 ## Questions
 
 If you have any issues or questions, please reach out to your interview coordinator.

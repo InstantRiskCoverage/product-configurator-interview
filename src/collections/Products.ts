@@ -1,8 +1,15 @@
 import type { CollectionConfig } from "payload";
+import { authenticated, internalOnly } from "@/access/tenancy";
 import { generalStatusField, handleField, titleField } from "./common";
 
 export const Products: CollectionConfig = {
 	slug: "products",
+	access: {
+		read: authenticated,
+		create: internalOnly,
+		update: internalOnly,
+		delete: internalOnly,
+	},
 	admin: {
 		useAsTitle: "title",
 	},
@@ -29,6 +36,13 @@ export const Products: CollectionConfig = {
 			name: "skus",
 			type: "join",
 			collection: "skus",
+			on: "product",
+		},
+		{
+			name: "availabilityRules",
+			label: "Availability Rules",
+			type: "join",
+			collection: "availabilityRules",
 			on: "product",
 		},
 	],

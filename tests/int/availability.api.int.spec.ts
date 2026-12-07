@@ -1,0 +1,644 @@
+import { REST_GET, REST_POST } from "@payloadcms/next/routes";
+import { getPayload, type Payload } from "payload";
+import { beforeAll, describe, expect, it } from "vitest";
+import config from "@/payload.config";
+import type { User } from "@/payload-types";
+
+// Runs against the throwaway database configured in vitest.config.mts.
+
+let payload: Payload;
+
+const restGet = REST_GET(config);
+const restPost = REST_POST(config);
+
+/** Calls the real /api route handler, the same way Next.js would. */
+async function api(
+	method: "GET" | "POST",
+	path: string,
+	{ apiKey, body }: { apiKey?: string; body?: unknown } = {},
+) {
+	const url = new URL(`http://localhost/api${path}`);
+	const request = new Request(url, {
+		method,
+		headers: {
+			"content-type": "application/json",
+			...(apiKey ? { authorization: `users API-Key ${apiKey}` } : {}),
+		},
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	const slug = url.pathname.replace(/^\/api\//, "").split("/");
+	const handler = method === "GET" ? restGet : restPost;
+	const response = await handler(request, {
+		params: Promise.resolve({ slug }),
+	});
+	return { status: response.status, body: await response.json() };
+}
+
+const f = {} as {
+	clientA: number;
+	clientB: number;
+	orgAWest: number;
+	orgAEast: number;
+	locA1: number; // A-West
+	locA2: number; // A-East
+	locB1: number;
+	product: number;
+	other: number;
+	otherValue: number;
+	size: { S: number; M: number };
+	colour: { BLACK: number; RED: number };
+	sku: Record<string, number>;
+	entitlementA: number;
+	westExclude: number;
+	internal: { user: User; key: string };
+	customerEast: { user: User; key: string };
+	customerB1: { user: User; key: string };
+};
+
+/** Access denied (403), or the document is invisible to this user (404). */
+const deniedOrHidden = (error: unknown) =>
+	[403, 404].includes((error as { status?: number }).status ?? 0);
+
+const asCustomer = (who: { user: User }) => ({
+	user: who.user,
+	overrideAccess: false,
+});
+
+describe("availability rules + configurator API", () => {
+	beforeAll(async () => {
+		payload = await getPayload({ config: await config });
+		const create = payload.create.bind(payload);
+
+		const client = async (handle: string) =>
+			(
+				await create({
+					collection: "clients",
+					data: {
+						handle,
+						title: handle,
+						status: "active",
+						legal_name: handle,
+						legal_address: "-",
+					},
+				})
+			).id;
+		const org = async (handle: string, clientId: number) =>
+			(
+				await create({
+					collection: "organizations",
+					data: { handle, title: handle, status: "active", client: clientId },
+				})
+			).id;
+		const loc = async (title: string, orgId: number) =>
+			(
+				await create({
+					collection: "locations",
+					data: { title, status: "active", organization: orgId, address: "-" },
+				})
+			).id;
+
+		f.clientA = await client("client-a");
+		f.clientB = await client("client-b");
+		f.orgAWest = await org("a-west", f.clientA);
+		f.orgAEast = await org("a-east", f.clientA);
+		const orgB = await org("b-main", f.clientB);
+		f.locA1 = await loc("A1", f.orgAWest);
+		f.locA2 = await loc("A2", f.orgAEast);
+		f.locB1 = await loc("B1", orgB);
+
+		f.product = (
+			await create({
+				collection: "products",
+				data: { handle: "tee", title: "Tee", status: "active", attributes: {} },
+			})
+		).id;
+		const option = async (handle: string, product: number) =>
+			(
+				await create({
+					collection: "productOptions",
+					data: { handle, title: handle, status: "active", product },
+				})
+			).id;
+		const value = async (handle: string, productOption: number) =>
+			(
+				await create({
+					collection: "productOptionValues",
+					data: { handle, title: handle, status: "active", productOption },
+				})
+			).id;
+
+		const sizeOpt = await option("tee-size", f.product);
+		const colourOpt = await option("tee-colour", f.product);
+		f.size = {
+			S: await value("tee-s", sizeOpt),
+			M: await value("tee-m", sizeOpt),
+		};
+		f.colour = {
+			BLACK: await value("tee-black", colourOpt),
+			RED: await value("tee-red", colourOpt),
+		};
+		f.sku = {};
+		for (const [s, sizeId] of Object.entries(f.size)) {
+			for (const [c, colourId] of Object.entries(f.colour)) {
+				f.sku[`${s}-${c}`] = (
+					await create({
+						collection: "skus",
+						data: {
+							product: f.product,
+							productOptionValues: [sizeId, colourId],
+						},
+					})
+				).id;
+			}
+		}
+
+		f.other = (
+			await create({
+				collection: "products",
+				data: { handle: "mug", title: "Mug", status: "active", attributes: {} },
+			})
+		).id;
+		f.otherValue = await value("mug-std", await option("mug-size", f.other));
+		await create({
+			collection: "skus",
+			data: { product: f.other, productOptionValues: [f.otherValue] },
+		});
+
+		const user = async (email: string, data: Partial<User>) => {
+			const key = `key-${email}`;
+			const doc = await create({
+				collection: "users",
+				data: {
+					email,
+					password: "pw-not-used",
+					enableAPIKey: true,
+					apiKey: key,
+					role: "customer",
+					...data,
+				},
+			});
+			return { user: { ...doc, collection: "users" } as User, key };
+		};
+		f.internal = await user("staff@test.local", { role: "internal" });
+		f.customerEast = await user("east@test.local", {
+			organization: f.orgAEast,
+		});
+		f.customerB1 = await user("b1@test.local", { location: f.locB1 });
+
+		const rule = async (data: Record<string, unknown>) =>
+			(
+				await create({
+					collection: "availabilityRules",
+					data: {
+						product: f.product,
+						status: "active",
+						source: "internal",
+						...data,
+					} as never,
+				})
+			).id;
+		f.entitlementA = await rule({ client: f.clientA, mode: "allowAll" });
+		await rule({
+			client: f.clientB,
+			mode: "allowOnly",
+			optionValues: [f.colour.BLACK],
+		});
+		f.westExclude = await rule({
+			organization: f.orgAWest,
+			mode: "exclude",
+			optionValues: [f.size.S],
+			reason: "Secret underwriting note",
+		});
+	});
+
+	describe("configurator API", () => {
+		it("lists the products a location can sell", async () => {
+			const res = await api("GET", `/v1/locations/${f.locA1}/products`);
+			expect(res.status).toBe(200);
+			expect(res.body.products).toHaveLength(1);
+			expect(res.body.products[0]).toMatchObject({
+				handle: "tee",
+				skuCount: 2,
+			});
+		});
+
+		it("returns pruned options and SKUs without leaking rules", async () => {
+			const res = await api("GET", `/v1/locations/${f.locA1}/products/tee`);
+			expect(res.status).toBe(200);
+			expect(res.body.available).toBe(true);
+			expect(res.body.skus.map((s: { id: number }) => s.id).sort()).toEqual(
+				[f.sku["M-BLACK"], f.sku["M-RED"]].sort(),
+			);
+			const size = res.body.options.find(
+				(o: { handle: string }) => o.handle === "tee-size",
+			);
+			expect(size.values.map((v: { id: number }) => v.id)).toEqual([f.size.M]);
+			expect(res.body.explain).toBeUndefined();
+			expect(JSON.stringify(res.body)).not.toContain("Secret");
+		});
+
+		it("applies the client's allowOnly at another client's location", async () => {
+			const res = await api("GET", `/v1/locations/${f.locB1}/products/tee`);
+			expect(res.body.skus).toHaveLength(2);
+			expect(
+				res.body.options.find(
+					(o: { handle: string }) => o.handle === "tee-colour",
+				).values,
+			).toHaveLength(1);
+		});
+
+		it("answers 404 for unknown locations and products that are not sold there", async () => {
+			expect(
+				(await api("GET", `/v1/locations/${f.locA1}/products/mug`)).status,
+			).toBe(404);
+			expect(
+				(await api("GET", `/v1/locations/${f.locA1}/products/nope`)).status,
+			).toBe(404);
+			expect((await api("GET", "/v1/locations/999999/products")).status).toBe(
+				404,
+			);
+			expect((await api("GET", "/v1/locations/abc/products")).status).toBe(404);
+		});
+
+		it("only gives explain output to internal users", async () => {
+			const path = `/v1/locations/${f.locA1}/products/tee?explain=true`;
+			expect((await api("GET", path)).status).toBe(401);
+			expect(
+				(await api("GET", path, { apiKey: f.customerEast.key })).status,
+			).toBe(403);
+
+			const res = await api("GET", path, { apiKey: f.internal.key });
+			expect(res.status).toBe(200);
+			expect(res.body.explain.excludedSkus).toHaveLength(2);
+			expect(res.body.explain.excludedSkus[0].exclusions[0]).toMatchObject({
+				code: "VALUE_EXCLUDED",
+				ruleId: f.westExclude,
+				reason: "Secret underwriting note",
+			});
+
+			// Internal users can also see why a product is unavailable
+			const mug = await api(
+				"GET",
+				`/v1/locations/${f.locA1}/products/mug?explain=true`,
+				{ apiKey: f.internal.key },
+			);
+			expect(mug.status).toBe(200);
+			expect(mug.body.available).toBe(false);
+			expect(mug.body.explain.productExclusions[0].code).toBe("NOT_ENTITLED");
+		});
+
+		it("validates a SKU and reports when rules changed since a quote", async () => {
+			const path = `/v1/locations/${f.locA1}/products/tee/validate`;
+			const ok = await api("POST", path, { body: { skuId: f.sku["M-RED"] } });
+			expect(ok.status).toBe(200);
+			expect(ok.body).toMatchObject({
+				valid: true,
+				sku: { id: f.sku["M-RED"] },
+			});
+
+			const blocked = await api("POST", path, {
+				body: { skuId: f.sku["S-RED"] },
+			});
+			expect(blocked.body).toMatchObject({ valid: false, sku: null });
+			expect(blocked.body.explain).toBeUndefined();
+
+			expect((await api("POST", path, { body: { skuId: "1" } })).status).toBe(
+				400,
+			);
+
+			const version = ok.body.rulesVersion;
+			const same = await api("POST", path, {
+				body: { skuId: f.sku["M-RED"], rulesVersion: version },
+			});
+			expect(same.body.rulesChanged).toBe(false);
+
+			await payload.update({
+				collection: "availabilityRules",
+				id: f.westExclude,
+				data: { reason: "Updated note" },
+			});
+			const changed = await api("POST", path, {
+				body: { skuId: f.sku["M-RED"], rulesVersion: version },
+			});
+			expect(changed.body).toMatchObject({ valid: true, rulesChanged: true });
+		});
+	});
+
+	describe("access control", () => {
+		it("customers only read their own part of the tenant tree", async () => {
+			const ids = async (
+				collection: "clients" | "organizations" | "locations",
+			) =>
+				(
+					await payload.find({
+						collection,
+						...asCustomer(f.customerEast),
+						pagination: false,
+					})
+				).docs.map((d) => d.id);
+			expect(await ids("clients")).toEqual([f.clientA]);
+			expect(await ids("organizations")).toEqual([f.orgAEast]);
+			expect(await ids("locations")).toEqual([f.locA2]);
+		});
+
+		it("customers never see internal rules", async () => {
+			const { docs } = await payload.find({
+				collection: "availabilityRules",
+				...asCustomer(f.customerEast),
+			});
+			expect(docs.every((doc) => doc.source === "customer")).toBe(true);
+		});
+
+		it("customer rules are forced to source=customer and narrow availability", async () => {
+			const created = await payload.create({
+				collection: "availabilityRules",
+				...asCustomer(f.customerEast),
+				data: {
+					location: f.locA2,
+					product: f.product,
+					source: "internal",
+					mode: "exclude",
+					optionValues: [f.colour.RED],
+					status: "active",
+				},
+			});
+			expect(created.source).toBe("customer");
+
+			const res = await api("GET", `/v1/locations/${f.locA2}/products/tee`);
+			expect(res.body.skus).toHaveLength(2); // only black remains
+			const colour = res.body.options.find(
+				(o: { handle: string }) => o.handle === "tee-colour",
+			);
+			expect(colour.values.map((v: { id: number }) => v.id)).toEqual([
+				f.colour.BLACK,
+			]);
+
+			// ...and the customer can read and remove their own rule
+			const mine = await payload.find({
+				collection: "availabilityRules",
+				...asCustomer(f.customerEast),
+			});
+			expect(mine.docs.map((d) => d.id)).toContain(created.id);
+			await payload.delete({
+				collection: "availabilityRules",
+				id: created.id,
+				...asCustomer(f.customerEast),
+			});
+		});
+
+		it("customers cannot write rules outside their scope", async () => {
+			const attempt = (data: Record<string, unknown>) =>
+				payload.create({
+					collection: "availabilityRules",
+					...asCustomer(f.customerEast),
+					data: {
+						product: f.product,
+						mode: "block",
+						status: "active",
+						source: "customer",
+						...data,
+					} as never,
+				});
+			// Sibling organization's location, the parent client, another client
+			await expect(attempt({ location: f.locA1 })).rejects.toMatchObject({
+				status: 403,
+			});
+			await expect(attempt({ client: f.clientA })).rejects.toMatchObject({
+				status: 403,
+			});
+			await expect(attempt({ location: f.locB1 })).rejects.toMatchObject({
+				status: 403,
+			});
+		});
+
+		it("customers cannot change or delete internal rules", async () => {
+			await expect(
+				payload.update({
+					collection: "availabilityRules",
+					id: f.westExclude,
+					data: { mode: "allowAll" },
+					...asCustomer(f.customerEast),
+				}),
+			).rejects.toSatisfy(deniedOrHidden);
+			await expect(
+				payload.delete({
+					collection: "availabilityRules",
+					id: f.entitlementA,
+					...asCustomer(f.customerB1),
+				}),
+			).rejects.toSatisfy(deniedOrHidden);
+			const rule = await payload.findByID({
+				collection: "availabilityRules",
+				id: f.westExclude,
+			});
+			expect(rule.mode).toBe("exclude");
+		});
+
+		it("customers cannot change their own role or tenant, or create users", async () => {
+			const updated = await payload.update({
+				collection: "users",
+				id: f.customerEast.user.id,
+				data: { role: "internal", organization: null, client: f.clientB },
+				...asCustomer(f.customerEast),
+			});
+			expect(updated.role).toBe("customer");
+			expect(updated.organization).toMatchObject({ id: f.orgAEast });
+			expect(updated.client ?? null).toBeNull();
+
+			await expect(
+				payload.create({
+					collection: "users",
+					...asCustomer(f.customerEast),
+					data: {
+						email: "new@test.local",
+						password: "pw-not-used",
+						role: "internal",
+					},
+				}),
+			).rejects.toMatchObject({ status: 403 });
+		});
+
+		it("customers cannot edit the catalog or tenants", async () => {
+			await expect(
+				payload.update({
+					collection: "products",
+					id: f.product,
+					data: { title: "Hacked" },
+					...asCustomer(f.customerEast),
+				}),
+			).rejects.toMatchObject({ status: 403 });
+			await expect(
+				payload.update({
+					collection: "locations",
+					id: f.locA2,
+					data: { title: "Hacked" },
+					...asCustomer(f.customerEast),
+				}),
+			).rejects.toMatchObject({ status: 403 });
+		});
+
+		it("new users default to customer; users from before roles count as staff", async () => {
+			const fresh = await payload.create({
+				collection: "users",
+				data: {
+					email: "fresh@test.local",
+					password: "pw-not-used",
+					location: f.locA1,
+				},
+			});
+			expect(fresh.role).toBe("customer");
+
+			// Simulate a user row that existed before the role column was added
+			const legacy = await payload.create({
+				collection: "users",
+				data: {
+					email: "legacy@test.local",
+					password: "pw-not-used",
+					role: "internal",
+					enableAPIKey: true,
+					apiKey: "key-legacy",
+				},
+			});
+			await payload.db.updateOne({
+				collection: "users",
+				id: legacy.id,
+				data: { role: null },
+			});
+			const res = await api(
+				"GET",
+				`/v1/locations/${f.locA1}/products/tee?explain=true`,
+				{ apiKey: "key-legacy" },
+			);
+			expect(res.status).toBe(200);
+
+			const saved = await payload.update({
+				collection: "users",
+				id: legacy.id,
+				data: { email: "legacy2@test.local" },
+			});
+			expect(saved.role).toBe("internal");
+		});
+
+		it("customer users must be bound to exactly one tenant", async () => {
+			await expect(
+				payload.create({
+					collection: "users",
+					data: {
+						email: "nobody@test.local",
+						password: "pw-not-used",
+						role: "customer",
+					},
+				}),
+			).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/must be bound/),
+			});
+			await expect(
+				payload.create({
+					collection: "users",
+					data: {
+						email: "two@test.local",
+						password: "pw-not-used",
+						role: "customer",
+						client: f.clientA,
+						location: f.locA1,
+					},
+				}),
+			).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/exactly one/),
+			});
+		});
+	});
+
+	describe("rule integrity", () => {
+		it("allows one active rule per tenant, product and source", async () => {
+			const duplicate = () =>
+				payload.create({
+					collection: "availabilityRules",
+					data: {
+						client: f.clientA,
+						product: f.product,
+						source: "internal",
+						mode: "allowAll",
+						status: "active",
+					},
+				});
+			await expect(duplicate()).rejects.toMatchObject({ status: 409 });
+
+			// A draft does not count, and neither does the other source
+			await payload.create({
+				collection: "availabilityRules",
+				data: {
+					client: f.clientA,
+					product: f.product,
+					source: "internal",
+					mode: "block",
+					status: "draft",
+				},
+			});
+			await payload.create({
+				collection: "availabilityRules",
+				data: {
+					client: f.clientA,
+					product: f.product,
+					source: "customer",
+					mode: "allowAll",
+					status: "active",
+				},
+			});
+		});
+
+		it("the database rejects concurrent duplicates", async () => {
+			const make = () =>
+				payload.create({
+					collection: "availabilityRules",
+					data: {
+						location: f.locA1,
+						product: f.product,
+						source: "internal",
+						mode: "allowAll",
+						status: "active",
+					},
+				});
+			const results = await Promise.allSettled([make(), make(), make()]);
+			expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+		});
+
+		it("rejects selections from another product and empty selections", async () => {
+			const base = {
+				location: f.locA2,
+				product: f.product,
+				source: "internal" as const,
+				status: "active" as const,
+			};
+			await expect(
+				payload.create({
+					collection: "availabilityRules",
+					data: { ...base, mode: "exclude", optionValues: [f.otherValue] },
+				}),
+			).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/do not belong/),
+			});
+			await expect(
+				payload.create({
+					collection: "availabilityRules",
+					data: { ...base, mode: "allowOnly" },
+				}),
+			).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/needs at least one/),
+			});
+			await expect(
+				payload.create({
+					collection: "availabilityRules",
+					data: { ...base, organization: f.orgAEast, mode: "allowAll" },
+				}),
+			).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/exactly one/),
+			});
+		});
+	});
+});

@@ -5,7 +5,9 @@ import { lexicalEditor } from "@payloadcms/richtext-lexical";
 import { buildConfig, type CollectionConfig } from "payload";
 import sharp from "sharp";
 
+import { availabilityEndpoints } from "./availability/endpoints";
 // Collections
+import { AvailabilityRules } from "./collections/AvailabilityRules";
 import { Clients } from "./collections/Clients";
 import { Locations } from "./collections/Locations";
 import { Media } from "./collections/Media";
@@ -44,7 +46,9 @@ export default buildConfig({
 		withGroup(ProductOptions, "Product"),
 		withGroup(ProductOptionValues, "Product"),
 		withGroup(Skus, "Product"),
+		withGroup(AvailabilityRules, "Availability"),
 	],
+	endpoints: availabilityEndpoints,
 	editor: lexicalEditor(),
 	secret: process.env.PAYLOAD_SECRET || "",
 	typescript: {

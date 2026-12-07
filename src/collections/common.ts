@@ -1,4 +1,4 @@
-import type { Field, TextFieldSingleValidation } from "payload";
+import type { Field, SelectField, TextFieldSingleValidation } from "payload";
 
 const handlePattern = /^[a-zA-Z0-9-]+$/;
 
@@ -24,11 +24,92 @@ export const titleField: Field = {
 	required: true,
 };
 
-export const generalStatusField: Field = {
+export const generalStatusField: SelectField = {
 	name: "status",
 	type: "select",
 	hasMany: false,
 	options: ["draft", "active", "archived"],
 	defaultValue: "active",
 	required: true,
+};
+
+/**
+ * Tenant scope: exactly one of `client`, `organization` or `location` is set.
+ * Used by availability rules (what a rule applies to) and by customer users
+ * (what part of the tenant tree they may see and manage).
+ */
+export type ScopeLevel = "client" | "organization" | "location";
+
+export interface ScopeRef {
+	level: ScopeLevel;
+	id: number;
+}
+
+export const SCOPE_LEVELS: readonly ScopeLevel[] = [
+	"client",
+	"organization",
+	"location",
+];
+
+export const SCOPE_COLLECTION = {
+	client: "clients",
+	organization: "organizations",
+	location: "locations",
+} as const satisfies Record<ScopeLevel, string>;
+
+export const scopeFields = ({
+	description,
+	condition,
+}: {
+	description: string;
+	condition?: (data: Record<string, unknown>) => boolean;
+}): Field[] => [
+	{
+		type: "row",
+		admin: { condition },
+		fields: SCOPE_LEVELS.map(
+			(level): Field => ({
+				name: level,
+				type: "relationship",
+				relationTo: SCOPE_COLLECTION[level],
+				index: true,
+				admin: {
+					width: "33%",
+					description: level === "client" ? description : undefined,
+				},
+			}),
+		),
+	},
+];
+
+/** Reads a relationship value that may be an ID or a populated document. */
+export const relationId = (value: unknown): number | null => {
+	if (typeof value === "number") return value;
+	if (value && typeof value === "object" && "id" in value) {
+		const id = (value as { id: unknown }).id;
+		return typeof id === "number" ? id : null;
+	}
+	return null;
+};
+
+export const relationIds = (values: unknown): number[] =>
+	Array.isArray(values)
+		? values.map(relationId).filter((id): id is number => id !== null)
+		: [];
+
+/**
+ * Returns the single scope set on `data`, `null` if none is set, or throws
+ * a message if more than one is set.
+ */
+export const readScope = (
+	data: Partial<Record<ScopeLevel, unknown>> | undefined | null,
+): ScopeRef | null => {
+	const set = SCOPE_LEVELS.flatMap((level) => {
+		const id = relationId(data?.[level]);
+		return id === null ? [] : [{ level, id }];
+	});
+	if (set.length > 1) {
+		throw new Error("Set exactly one of client, organization or location.");
+	}
+	return set[0] ?? null;
 };
