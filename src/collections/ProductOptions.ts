@@ -1,17 +1,41 @@
 import type { CollectionConfig } from "payload";
-import { authenticated, internalOnly } from "@/access/tenancy";
-import { generalStatusField, handleField, titleField } from "./common";
+import { catalogRead, internalOnly } from "@/access/tenancy";
+import { assertOptionEmpty } from "./catalogGuards";
+import {
+	generalStatusField,
+	handleField,
+	relationId,
+	titleField,
+} from "./common";
 
 export const ProductOptions: CollectionConfig = {
 	slug: "productOptions",
 	access: {
-		read: authenticated,
+		read: catalogRead("product"),
 		create: internalOnly,
 		update: internalOnly,
 		delete: internalOnly,
 	},
 	admin: {
 		useAsTitle: "handle",
+	},
+	hooks: {
+		beforeValidate: [
+			async ({ data, originalDoc, operation, req }) => {
+				if (
+					operation === "update" &&
+					data &&
+					"product" in data &&
+					relationId(data.product) !== relationId(originalDoc?.product)
+				) {
+					await assertOptionEmpty(req, originalDoc.id, "move");
+				}
+				return data;
+			},
+		],
+		beforeDelete: [
+			({ id, req }) => assertOptionEmpty(req, Number(id), "delete"),
+		],
 	},
 	fields: [
 		handleField,

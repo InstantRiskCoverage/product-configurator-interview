@@ -312,4 +312,13 @@ describe("resolveAvailability", () => {
 		expect(reasons(1)).toContain("SKU_MALFORMED");
 		expect(reasons(2)).toContain("SKU_MALFORMED");
 	});
+
+	it("an allowOnly rule with any value it cannot resolve allows nothing", () => {
+		// "Black and Small" where Small was moved to another product must not
+		// quietly become "Black, any size"
+		const result = resolveAvailability(tenant, product, [
+			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK, 999] }),
+		]);
+		expect(result.skus).toEqual([]);
+	});
 });

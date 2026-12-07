@@ -384,42 +384,47 @@ function compileRule(
 	// allowOnly: for each option the rule picks values for, the SKU's value for
 	// that option must be one of them. Options the rule does not mention are
 	// left alone, so "Size: M or L" does not also restrict Colour.
-	const allowedByOption = new Map<number, Set<number>>();
+	const allowedByOption = new Map<CatalogOption, Set<number>>();
+	let unresolved = false;
 	for (const valueId of rule.optionValueIds) {
 		const option = optionByValueId.get(valueId);
-		if (!option) continue;
-		const allowed = allowedByOption.get(option.id) ?? new Set<number>();
+		if (!option) {
+			unresolved = true;
+			continue;
+		}
+		const allowed = allowedByOption.get(option) ?? new Set<number>();
 		allowed.add(valueId);
-		allowedByOption.set(option.id, allowed);
+		allowedByOption.set(option, allowed);
 	}
 
-	// An allowlist that allows nothing it can resolve (its values or SKUs were
-	// deleted, or belong to another product) must not turn into "allow all".
-	if (allowedByOption.size === 0 && skuIds.size === 0) {
+	// An allowlist must never widen because the catalog changed under it. If
+	// any listed value no longer belongs to this product (moved or removed),
+	// dropping it would drop that option's restriction ("Black and Small"
+	// would become "Black, any size"). And an allowlist with nothing left
+	// would allow everything. In both cases the rule allows nothing until staff
+	// fix it.
+	if (unresolved || (allowedByOption.size === 0 && skuIds.size === 0)) {
 		return () => [
 			{
 				...ref,
 				code: "VALUE_NOT_ALLOWED",
 				message:
-					"This allow-only rule has no valid selection, so it allows nothing.",
+					"This allow-only rule lists values that are no longer part of this product, or nothing at all, so it allows nothing until it is fixed.",
 			},
 		];
 	}
 
 	return (sku) => {
 		const exclusions: Exclusion[] = [];
-		for (const [optionId, allowed] of allowedByOption) {
+		for (const [option, allowed] of allowedByOption) {
 			const valueId = sku.optionValueIds.find(
-				(id) => optionByValueId.get(id)?.id === optionId,
+				(id) => optionByValueId.get(id) === option,
 			);
 			if (valueId === undefined || !allowed.has(valueId)) {
-				const option = [...optionByValueId.values()].find(
-					(o) => o.id === optionId,
-				);
 				exclusions.push({
 					...ref,
 					code: "VALUE_NOT_ALLOWED",
-					message: `Only ${[...allowed].map(describe).join(", ")} allowed for ${option?.title ?? "this option"}.`,
+					message: `Only ${[...allowed].map(describe).join(", ")} allowed for ${option.title}.`,
 				});
 			}
 		}

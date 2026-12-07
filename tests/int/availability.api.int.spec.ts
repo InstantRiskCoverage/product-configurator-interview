@@ -853,6 +853,8 @@ describe("availability rules + configurator API", () => {
 			location: number;
 			cap: number;
 			colourOpt: number;
+			sizeOpt: number;
+			client: number;
 			black: number;
 			red: number;
 			blue: number;
@@ -875,6 +877,7 @@ describe("availability rules + configurator API", () => {
 					legal_address: "-",
 				},
 			});
+			c.client = client.id;
 			const org = await create({
 				collection: "organizations",
 				data: {
@@ -917,7 +920,7 @@ describe("availability rules + configurator API", () => {
 					},
 				})
 			).id;
-			const sizeOpt = (
+			c.sizeOpt = (
 				await create({
 					collection: "productOptions",
 					data: {
@@ -928,6 +931,7 @@ describe("availability rules + configurator API", () => {
 					},
 				})
 			).id;
+			const sizeOpt = c.sizeOpt;
 			const value = async (handle: string, productOption: number) =>
 				(
 					await create({
@@ -1062,9 +1066,18 @@ describe("availability rules + configurator API", () => {
 
 		it("an older malformed SKU never sells, and does not block renames", async () => {
 			// Simulate a SKU saved before validation existed: two colours
+			const green = await payload.create({
+				collection: "productOptionValues",
+				data: {
+					handle: "cap-green",
+					title: "cap-green",
+					status: "active",
+					productOption: c.colourOpt,
+				},
+			});
 			const legacy = await payload.create({
 				collection: "skus",
-				data: { product: c.cap, productOptionValues: [c.black, c.one] },
+				data: { product: c.cap, productOptionValues: [green.id, c.one] },
 			});
 			await payload.db.updateOne({
 				collection: "skus",
@@ -1086,6 +1099,120 @@ describe("availability rules + configurator API", () => {
 				depth: 0,
 			});
 			expect(relabelled.label).toBe("Cap 2 — cap-black / cap-one");
+		});
+
+		it("options and values in use cannot be deleted or moved", async () => {
+			await expect(
+				payload.delete({ collection: "productOptions", id: c.colourOpt }),
+			).rejects.toMatchObject({ status: 409 });
+			// Move a value to another option, or an option to another product
+			await expect(
+				payload.update({
+					collection: "productOptionValues",
+					id: c.black,
+					data: { productOption: c.sizeOpt },
+				}),
+			).rejects.toMatchObject({ status: 409 });
+			await expect(
+				payload.update({
+					collection: "productOptions",
+					id: c.colourOpt,
+					data: { product: f.other },
+				}),
+			).rejects.toMatchObject({ status: 409 });
+			// Unused ones still can be
+			const spare = await payload.create({
+				collection: "productOptions",
+				data: {
+					handle: "cap-spare",
+					title: "Spare",
+					status: "draft",
+					product: c.cap,
+				},
+			});
+			await payload.update({
+				collection: "productOptions",
+				id: spare.id,
+				data: { product: f.other },
+			});
+			await payload.delete({ collection: "productOptions", id: spare.id });
+			expect(await capSkus()).toEqual([c.skuBlack]);
+		});
+
+		it("rejects a second SKU with the same combination", async () => {
+			await expect(
+				payload.create({
+					collection: "skus",
+					data: { product: c.cap, productOptionValues: [c.one, c.black] },
+				}),
+			).rejects.toMatchObject({ status: 409 });
+		});
+
+		it("customers only see catalog entries their client is entitled to", async () => {
+			const titles = async (who: { user: User }) =>
+				(
+					await payload.find({
+						collection: "products",
+						...asCustomer(who),
+						pagination: false,
+					})
+				).docs
+					.map((d) => d.handle)
+					.sort();
+			// Client B is entitled to the tee only; client A likewise
+			expect(await titles(f.customerB1)).toEqual(["tee"]);
+			expect(await titles(f.customerEast)).toEqual(["tee"]);
+			const capSkusSeen = await payload.find({
+				collection: "skus",
+				where: { product: { equals: c.cap } },
+				...asCustomer(f.customerB1),
+			});
+			expect(capSkusSeen.totalDocs).toBe(0);
+			const capValues = await payload.find({
+				collection: "productOptionValues",
+				where: { productOption: { equals: c.colourOpt } },
+				...asCustomer(f.customerB1),
+			});
+			expect(capValues.totalDocs).toBe(0);
+			// Staff see everything
+			const all = await api("GET", "/products?limit=100", {
+				apiKey: f.internal.key,
+			});
+			expect(
+				all.body.docs.map((d: { handle: string }) => d.handle).sort(),
+			).toEqual(["cap", "mug", "tee"]);
+		});
+
+		it("keeps rule labels current when a tenant or product is renamed", async () => {
+			const label = async () =>
+				(
+					await payload.findByID({
+						collection: "availabilityRules",
+						id: c.allowBlack,
+						depth: 0,
+					})
+				).label;
+			const before = await label();
+			await payload.update({
+				collection: "clients",
+				id: c.client,
+				data: { title: "Client C Renamed" },
+			});
+			await payload.update({
+				collection: "products",
+				id: c.cap,
+				data: { title: "Cap Renamed" },
+			});
+			expect(await label()).toBe(
+				"Client C Renamed → Cap Renamed (internal, allowOnly)",
+			);
+			expect(before).not.toBe(await label());
+			// The rename does not add rule history
+			const history = await payload.findVersions({
+				collection: "availabilityRules",
+				where: { parent: { equals: c.allowBlack } },
+			});
+			expect(history.totalDocs).toBe(1);
 		});
 	});
 });

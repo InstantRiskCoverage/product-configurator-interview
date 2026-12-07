@@ -146,6 +146,24 @@ export async function loadCatalog(
 					depth: 0,
 				});
 
+	// Group once so assembly stays linear in the number of records
+	const groupBy = <T, K>(items: T[], key: (item: T) => K | null) => {
+		const groups = new Map<K, T[]>();
+		for (const item of items) {
+			const k = key(item);
+			if (k === null) continue;
+			const group = groups.get(k);
+			if (group) group.push(item);
+			else groups.set(k, [item]);
+		}
+		return groups;
+	};
+	const optionsByProduct = groupBy(options.docs, (o) => relationId(o.product));
+	const valuesByOption = groupBy(values.docs, (v) =>
+		relationId(v.productOption),
+	);
+	const skusByProduct = groupBy(skus.docs, (s) => relationId(s.product));
+
 	for (const product of products) {
 		catalog.set(product.id, {
 			id: product.id,
@@ -153,28 +171,22 @@ export async function loadCatalog(
 			title: product.title,
 			status: product.status,
 			attributes: product.attributes,
-			options: options.docs
-				.filter((option) => relationId(option.product) === product.id)
-				.map((option) => ({
-					id: option.id,
-					handle: option.handle,
-					title: option.title,
-					status: option.status,
-					values: values.docs
-						.filter((value) => relationId(value.productOption) === option.id)
-						.map((value) => ({
-							id: value.id,
-							handle: value.handle,
-							title: value.title,
-							status: value.status,
-						})),
+			options: (optionsByProduct.get(product.id) ?? []).map((option) => ({
+				id: option.id,
+				handle: option.handle,
+				title: option.title,
+				status: option.status,
+				values: (valuesByOption.get(option.id) ?? []).map((value) => ({
+					id: value.id,
+					handle: value.handle,
+					title: value.title,
+					status: value.status,
 				})),
-			skus: skus.docs
-				.filter((sku) => relationId(sku.product) === product.id)
-				.map((sku) => ({
-					id: sku.id,
-					optionValueIds: relationIds(sku.productOptionValues),
-				})),
+			})),
+			skus: (skusByProduct.get(product.id) ?? []).map((sku) => ({
+				id: sku.id,
+				optionValueIds: relationIds(sku.productOptionValues),
+			})),
 		});
 	}
 	return catalog;
@@ -242,14 +254,18 @@ export async function getLocationProducts(
 	if (!tenant) return null;
 
 	const rules = await loadRules(payload, tenant);
-	// Only products the client is entitled to can be available, so load just those.
+	// Only products the client is entitled to can be available, and a block
+	// anywhere in the chain makes a product unavailable, so load just the rest.
+	const blocked = new Set(
+		rules.filter((rule) => rule.mode === "block").map((rule) => rule.productId),
+	);
 	const entitled = [
 		...new Set(
 			rules
 				.filter((rule) => rule.level === "client" && rule.source === "internal")
 				.map((rule) => rule.productId),
 		),
-	];
+	].filter((productId) => !blocked.has(productId));
 	if (entitled.length === 0) return { tenant, products: [] };
 
 	const { docs: productDocs } = await payload.find({

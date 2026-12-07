@@ -128,8 +128,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design decisions and trade-offs.
 Users have a `role`. `internal` users manage everything. `customer` users are
 bound to one client, organization or location: they can read that part of the
 tenant tree and create, edit and delete their own `customer` rules within it,
-through the standard `/api/availabilityRules` API. They cannot see internal
-rules, edit the catalog or tenants, or change their own role.
+through the standard `/api/availabilityRules` API. They can read only the
+products their client is entitled to, with those products' options, values and
+SKUs. They cannot see internal rules, edit the catalog or tenants, or change
+their own role.
 
 ### API for end users
 

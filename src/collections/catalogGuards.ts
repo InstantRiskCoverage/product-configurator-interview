@@ -1,10 +1,11 @@
 import { APIError, type PayloadRequest } from "payload";
 
 /**
- * Deleting catalog entries that other records point at silently clears those
- * relationships. For availability rules that can widen what is sellable (an
- * allowlist losing its only value), and for SKUs it leaves a SKU without a
- * value for an option. So these deletes are refused; archive instead.
+ * Deleting or re-parenting catalog entries that other records point at would
+ * silently change those records. For availability rules that can widen what
+ * is sellable (an allowlist losing its only value), and for SKUs it leaves a
+ * SKU without a value for an option. So these changes are refused; archive
+ * instead.
  */
 
 const liveRulesUsing = async (
@@ -25,14 +26,21 @@ const liveRulesUsing = async (
 	return docs.map((doc) => doc.id);
 };
 
-export async function assertOptionValueDeletable(
+/**
+ * Refuses to delete or move (to another option) an option value that a SKU or
+ * a non-archived rule uses. Moving it would change which option a rule's
+ * allowlist restricts, or give a SKU two values for one option.
+ */
+export async function assertOptionValueUnused(
 	req: PayloadRequest,
 	id: number,
+	action: "delete" | "move",
 ): Promise<void> {
+	const verb = action === "delete" ? "deleted" : "moved to another option";
 	const rules = await liveRulesUsing(req, "optionValues", id);
 	if (rules.length > 0) {
 		throw new APIError(
-			`This value is used by availability rule(s) ${rules.join(", ")}. Edit or archive those rules first, or archive the value instead.`,
+			`This value is used by availability rule(s) ${rules.join(", ")}, so it cannot be ${verb}. Edit or archive those rules first, or archive the value instead.`,
 			409,
 		);
 	}
@@ -43,7 +51,31 @@ export async function assertOptionValueDeletable(
 	});
 	if (totalDocs > 0) {
 		throw new APIError(
-			`This value is used by ${totalDocs} SKU(s). Archive the value instead of deleting it.`,
+			`This value is used by ${totalDocs} SKU(s), so it cannot be ${verb}. Archive the value instead.`,
+			409,
+		);
+	}
+}
+
+/**
+ * Refuses to delete an option, or move it to another product, while it still
+ * has values: those values, their SKUs and any rules using them would no
+ * longer belong to the product.
+ */
+export async function assertOptionEmpty(
+	req: PayloadRequest,
+	id: number,
+	action: "delete" | "move",
+): Promise<void> {
+	const { totalDocs } = await req.payload.count({
+		collection: "productOptionValues",
+		where: { productOption: { equals: id } },
+		req,
+	});
+	if (totalDocs > 0) {
+		const verb = action === "delete" ? "deleted" : "moved to another product";
+		throw new APIError(
+			`This option has ${totalDocs} value(s), so it cannot be ${verb}. Archive the option instead.`,
 			409,
 		);
 	}

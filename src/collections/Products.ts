@@ -1,12 +1,13 @@
 import type { CollectionConfig } from "payload";
-import { authenticated, internalOnly } from "@/access/tenancy";
+import { catalogRead, internalOnly } from "@/access/tenancy";
 import { generalStatusField, handleField, titleField } from "./common";
+import { refreshRuleLabelsOnRename } from "./ruleLabels";
 import { refreshSkuLabels } from "./skuLabels";
 
 export const Products: CollectionConfig = {
 	slug: "products",
 	access: {
-		read: authenticated,
+		read: catalogRead("id"),
 		create: internalOnly,
 		update: internalOnly,
 		delete: internalOnly,
@@ -16,6 +17,8 @@ export const Products: CollectionConfig = {
 	},
 	hooks: {
 		afterChange: [
+			// Rule labels include the product title
+			refreshRuleLabelsOnRename("product"),
 			// SKU labels include the product title
 			async ({ doc, previousDoc, operation, req }) => {
 				if (operation === "update" && previousDoc?.title !== doc.title) {

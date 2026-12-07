@@ -1,4 +1,9 @@
-import type { Field, SelectField, TextFieldSingleValidation } from "payload";
+import {
+	type Field,
+	type SelectField,
+	type TextFieldSingleValidation,
+	ValidationError,
+} from "payload";
 
 const handlePattern = /^[a-zA-Z0-9-]+$/;
 
@@ -112,4 +117,16 @@ export const readScope = (
 		throw new Error("Set exactly one of client, organization or location.");
 	}
 	return set[0] ?? null;
+};
+
+/**
+ * True for the database's unique-constraint error on `field` (Payload turns it
+ * into a generic "Value must be unique" ValidationError). Used to report a
+ * write that raced past a hook's duplicate check as the same 409.
+ */
+export const isUniqueViolation = (error: unknown, field: string): boolean => {
+	if (!(error instanceof ValidationError)) return false;
+	const snake = field.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+	const errors = (error.data as { errors?: Array<{ path?: string }> })?.errors;
+	return Boolean(errors?.some((e) => e.path === field || e.path === snake));
 };

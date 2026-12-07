@@ -121,7 +121,10 @@ Users have a `role`:
 
 - **internal**: IRC staff. Full access.
 - **customer**: bound to exactly one client, organization or location.
-  - Can read: their tenant, its ancestors (read-only) and its descendants.
+  - Can read: their tenant, its ancestors (read-only) and its descendants,
+    and the catalog entries (products, options, values, SKUs) of products
+    their client is entitled to. Other products stay hidden, so a customer
+    cannot list what other clients buy.
   - Can manage: `customer` rules on their tenant and its descendants, through
     the standard `/api/availabilityRules` API.
   - Cannot see internal rules (their `reason` may hold underwriting notes),
@@ -158,14 +161,23 @@ when the column was added.
   every value must belong to that product. The resolver also refuses to sell a
   SKU that breaks this (one saved before these checks, say), with the code
   `SKU_MALFORMED`.
+- **One SKU per combination.** Two SKUs with the same values would make a
+  selection ambiguous at bind time. A hidden unique `combinationKey` column
+  (product and sorted value IDs) enforces this, with the same 409 pre-check
+  and database fallback as rules. `pnpm backfill:skus` fills the key (and
+  labels) for SKUs saved before it existed, and lists any it cannot key, such
+  as existing duplicates, instead of guessing which one to keep.
 - **Deleting does not widen.** Deleting a record clears relationships that
   point at it. An allowlist that lost its only value would otherwise allow
   everything. So:
   - an option value used by a SKU or by a non-archived rule cannot be deleted
-    (archive it instead), and a SKU used by a non-archived rule cannot be
-    deleted;
-  - as a second line of defence, an `allowOnly` rule with no selection the
-    resolver can match allows nothing rather than everything.
+    or moved to another option (archive it instead), and a SKU used by a
+    non-archived rule cannot be deleted;
+  - an option that still has values cannot be deleted or moved to another
+    product;
+  - as a second line of defence, an `allowOnly` rule with any selection the
+    resolver cannot match allows nothing. Dropping only the unmatched value
+    would turn "Black and Small" into "Black, any size".
 - **Nothing is silently capped.** Every load uses `pagination: false` with no
   limit. A truncated rule list would make *more* SKUs available, so the system
   must never drop rules to save a query.
@@ -244,7 +256,12 @@ was left for when there is a concrete need.
 (e.g. "Moose T-Shirt — Black / Flat / Small", values in option order) so admin
 pickers are readable. It is rebuilt whenever a SKU, its product's title or one
 of its values' titles changes. SKUs created before labels existed can be
-labelled with `pnpm backfill:sku-labels`. APIs keep using SKU IDs.
+labelled with `pnpm backfill:skus`. APIs keep using SKU IDs.
+
+Rule labels ("Client → Product (source, mode)") are derived the same way and
+refreshed when a tenant or product is renamed. That refresh writes the label
+directly, without hooks or a new version, so rule history only shows real
+rule edits.
 
 **Customer writes use the collection API.** There is no bespoke "upsert my
 preferences" endpoint. Access control on the collection is the single place

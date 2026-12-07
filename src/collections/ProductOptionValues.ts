@@ -1,6 +1,6 @@
 import type { CollectionConfig } from "payload";
-import { authenticated, internalOnly } from "@/access/tenancy";
-import { assertOptionValueDeletable } from "./catalogGuards";
+import { catalogRead, internalOnly } from "@/access/tenancy";
+import { assertOptionValueUnused } from "./catalogGuards";
 import {
 	generalStatusField,
 	handleField,
@@ -12,7 +12,7 @@ import { refreshSkuLabels } from "./skuLabels";
 export const ProductOptionValues: CollectionConfig = {
 	slug: "productOptionValues",
 	access: {
-		read: authenticated,
+		read: catalogRead("productOption.product"),
 		create: internalOnly,
 		update: internalOnly,
 		delete: internalOnly,
@@ -21,8 +21,22 @@ export const ProductOptionValues: CollectionConfig = {
 		useAsTitle: "title",
 	},
 	hooks: {
+		beforeValidate: [
+			async ({ data, originalDoc, operation, req }) => {
+				if (
+					operation === "update" &&
+					data &&
+					"productOption" in data &&
+					relationId(data.productOption) !==
+						relationId(originalDoc?.productOption)
+				) {
+					await assertOptionValueUnused(req, originalDoc.id, "move");
+				}
+				return data;
+			},
+		],
 		beforeDelete: [
-			({ id, req }) => assertOptionValueDeletable(req, Number(id)),
+			({ id, req }) => assertOptionValueUnused(req, Number(id), "delete"),
 		],
 		afterChange: [
 			// SKU labels include value titles, ordered by option

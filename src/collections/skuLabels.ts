@@ -1,5 +1,5 @@
 import type { Payload, PayloadRequest, Where } from "payload";
-import { relationId } from "./common";
+import { relationId, relationIds } from "./common";
 
 /**
  * SKU labels are shown in admin pickers, e.g. "Moose T-Shirt — Black / Flat / Small".
@@ -67,4 +67,38 @@ export async function backfillSkuLabels(payload: Payload): Promise<number> {
 		depth: 0,
 	});
 	return docs.length;
+}
+
+/**
+ * Fills in `combinationKey` on SKUs created before it existed, by re-saving
+ * their values (which runs the normal SKU checks). SKUs that fail, such as a
+ * duplicate combination or a SKU with two values for one option, are left
+ * alone and reported so staff can fix or archive them.
+ */
+export async function backfillSkuCombinationKeys(
+	payload: Payload,
+): Promise<{ keyed: number; problems: string[] }> {
+	const { docs } = await payload.find({
+		collection: "skus",
+		where: { combinationKey: { exists: false } },
+		pagination: false,
+		depth: 0,
+		sort: "id",
+	});
+	let keyed = 0;
+	const problems: string[] = [];
+	for (const sku of docs) {
+		try {
+			await payload.update({
+				collection: "skus",
+				id: sku.id,
+				data: { productOptionValues: relationIds(sku.productOptionValues) },
+				depth: 0,
+			});
+			keyed += 1;
+		} catch (error) {
+			problems.push(`SKU ${sku.id}: ${(error as Error).message}`);
+		}
+	}
+	return { keyed, problems };
 }

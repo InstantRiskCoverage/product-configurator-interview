@@ -1,5 +1,5 @@
 import type { CollectionConfig, Where } from "payload";
-import { APIError, ValidationError } from "payload";
+import { APIError } from "payload";
 import {
 	authenticated,
 	getCustomerTenancy,
@@ -11,14 +11,15 @@ import {
 } from "@/access/tenancy";
 import {
 	generalStatusField,
+	isUniqueViolation,
 	readScope,
 	relationId,
 	relationIds,
-	SCOPE_COLLECTION,
 	SCOPE_LEVELS,
 	type ScopeRef,
 	scopeFields,
 } from "./common";
+import { buildRuleLabel } from "./ruleLabels";
 
 /**
  * An availability rule connects one tenant (client, organization or location)
@@ -48,13 +49,8 @@ export const DUPLICATE_RULE_MESSAGE =
 	"An active rule with the same tenant, product, source and mode already exists. Edit or archive it instead.";
 
 /** True for the database's unique-constraint error on `uniqueKey`. */
-export const isDuplicateRuleError = (error: unknown): boolean => {
-	if (!(error instanceof ValidationError)) return false;
-	const errors = (error.data as { errors?: Array<{ path?: string }> })?.errors;
-	return Boolean(
-		errors?.some((e) => e.path === "uniqueKey" || e.path === "unique_key"),
-	);
-};
+export const isDuplicateRuleError = (error: unknown): boolean =>
+	isUniqueViolation(error, "uniqueKey");
 
 const filterByProduct =
 	(path: string) =>
@@ -198,31 +194,8 @@ export const AvailabilityRules: CollectionConfig = {
 		],
 		beforeChange: [
 			async ({ data, originalDoc, req }) => {
-				const value = (key: string): unknown =>
-					key in data ? data[key] : originalDoc?.[key];
-				const scope = readScope(
-					Object.fromEntries(SCOPE_LEVELS.map((l) => [l, value(l)])),
-				);
-				const productId = relationId(value("product"));
-				if (!scope || productId === null) return data;
-
-				const [tenant, product] = await Promise.all([
-					req.payload.findByID({
-						collection: SCOPE_COLLECTION[scope.level],
-						id: scope.id,
-						depth: 0,
-						req,
-					}),
-					req.payload.findByID({
-						collection: "products",
-						id: productId,
-						depth: 0,
-						req,
-					}),
-				]);
-				const source = value("source");
-				const mode = value("mode");
-				data.label = `${tenant.title} → ${product.title} (${source}, ${mode})`;
+				const label = await buildRuleLabel(req, { ...originalDoc, ...data });
+				if (label !== null) data.label = label;
 				return data;
 			},
 		],

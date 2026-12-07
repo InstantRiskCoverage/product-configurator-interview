@@ -1,6 +1,7 @@
 import type { CollectionConfig } from "payload";
 import { internalOnly, tenantRead } from "@/access/tenancy";
 import { generalStatusField, handleField, titleField } from "./common";
+import { refreshRuleLabelsOnRename } from "./ruleLabels";
 
 export const Clients: CollectionConfig = {
 	slug: "clients",
@@ -12,6 +13,10 @@ export const Clients: CollectionConfig = {
 	},
 	admin: {
 		useAsTitle: "title",
+	},
+	hooks: {
+		// Rule labels include the tenant's title
+		afterChange: [refreshRuleLabelsOnRename("client")],
 	},
 	fields: [
 		titleField,

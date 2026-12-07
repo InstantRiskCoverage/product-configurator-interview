@@ -1,13 +1,21 @@
 import type { CollectionConfig } from "payload";
-import { authenticated, internalOnly } from "@/access/tenancy";
+import { APIError } from "payload";
+import { catalogRead, internalOnly } from "@/access/tenancy";
 import { assertSkuDeletable, assertValidSkuValues } from "./catalogGuards";
-import { relationId, relationIds } from "./common";
+import { isUniqueViolation, relationId, relationIds } from "./common";
 import { buildSkuLabel } from "./skuLabels";
+
+export const DUPLICATE_SKU_MESSAGE =
+	"A SKU with exactly these option values already exists for this product.";
+
+/** `productId:valueId.valueId…`, value IDs sorted, so order does not matter. */
+export const combinationKey = (productId: number, valueIds: number[]): string =>
+	`${productId}:${[...valueIds].sort((a, b) => a - b).join(".")}`;
 
 export const Skus: CollectionConfig = {
 	slug: "skus",
 	access: {
-		read: authenticated,
+		read: catalogRead("product"),
 		create: internalOnly,
 		update: internalOnly,
 		delete: internalOnly,
@@ -37,19 +45,50 @@ export const Skus: CollectionConfig = {
 					"product" in data ? data.product : originalDoc?.product,
 				);
 				if (productId === null) return data; // `required` reports this
-				await assertValidSkuValues(
-					req,
-					productId,
-					relationIds(
-						"productOptionValues" in data
-							? data.productOptionValues
-							: originalDoc?.productOptionValues,
-					),
+				const valueIds = relationIds(
+					"productOptionValues" in data
+						? data.productOptionValues
+						: originalDoc?.productOptionValues,
 				);
+				await assertValidSkuValues(req, productId, valueIds);
+
+				// One SKU per combination of values. A unique column backs this
+				// up so concurrent writes cannot both succeed.
+				data.combinationKey = combinationKey(productId, valueIds);
+				const clash = await req.payload.find({
+					collection: "skus",
+					where: {
+						and: [
+							{ combinationKey: { equals: data.combinationKey } },
+							...(originalDoc?.id
+								? [{ id: { not_equals: originalDoc.id } }]
+								: []),
+						],
+					},
+					limit: 1,
+					depth: 0,
+					select: {},
+					req,
+				});
+				if (clash.totalDocs > 0) {
+					throw new APIError(
+						`${DUPLICATE_SKU_MESSAGE} (SKU ${clash.docs[0].id})`,
+						409,
+					);
+				}
 				return data;
 			},
 		],
 		beforeDelete: [({ id, req }) => assertSkuDeletable(req, Number(id))],
+		afterError: [
+			({ error }) =>
+				isUniqueViolation(error, "combinationKey")
+					? {
+							status: 409,
+							response: { errors: [{ message: DUPLICATE_SKU_MESSAGE }] },
+						}
+					: undefined,
+		],
 		beforeChange: [
 			async ({ data, originalDoc, req }) => {
 				if (!data) return data;
@@ -70,6 +109,13 @@ export const Skus: CollectionConfig = {
 		],
 	},
 	fields: [
+		{
+			name: "combinationKey",
+			type: "text",
+			unique: true,
+			index: true,
+			admin: { hidden: true },
+		},
 		{
 			name: "label",
 			type: "text",

@@ -175,6 +175,55 @@ export const tenantRead =
 	};
 
 /**
+ * Products the customer's client is entitled to: those with an active
+ * internal client-level rule that is not a block. Cached on the request.
+ */
+export async function getEntitledProducts(
+	req: PayloadRequest,
+): Promise<number[]> {
+	const cached = req.context.entitledProducts as number[] | undefined;
+	if (cached) return cached;
+	const tenancy = await getCustomerTenancy(req);
+	const clientId = tenancy?.readable.clients[0];
+	let products: number[] = [];
+	if (clientId !== undefined) {
+		const { docs } = await req.payload.find({
+			collection: "availabilityRules",
+			where: {
+				and: [
+					{ client: { equals: clientId } },
+					{ source: { equals: "internal" } },
+					{ status: { equals: "active" } },
+					{ mode: { not_equals: "block" } },
+				],
+			},
+			pagination: false,
+			depth: 0,
+			select: { product: true },
+			req,
+		});
+		products = [...new Set(docs.map((doc) => doc.product as number))];
+	}
+	req.context.entitledProducts = products;
+	return products;
+}
+
+/**
+ * Read access for a catalog collection. Internal users see everything.
+ * Customers see only the products their client is entitled to (and their
+ * options, values and SKUs), so a login does not reveal what other clients
+ * sell. `path` is where the product ID lives on the collection.
+ */
+export const catalogRead =
+	(path: string): Access =>
+	async ({ req }) => {
+		if (!req.user) return false;
+		if (isInternal(req.user)) return true;
+		const products = await getEntitledProducts(req);
+		return products.length > 0 ? { [path]: { in: products } } : false;
+	};
+
+/**
  * Builds a `where` matching documents whose scope field points at one of the
  * given tenants. Returns `false` when the customer manages nothing.
  */
