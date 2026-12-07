@@ -27,9 +27,8 @@ this repo, skip to [Development](#development).
 
 1. First [clone the repo](#clone) if you have not done so already
 2. `cd my-project && cp .env.example .env` to copy the example environment variables.
-2. `cp example.db product-configurator-interview.db` to copy the example database.
-
-3. `pnpm install && pnpm dev` to install dependencies and start the dev server
+3. `pnpm install && pnpm dev` to install dependencies and start the dev server. The
+   SQLite database (`product-configurator-interview.db`) is created on first start.
 4. open `http://localhost:3000` to open the app in your browser. Follow the on-screen
    instructions to login and create your first admin user.
 5. `pnpm run seed` after you've set up your admin user to seed initial data.

@@ -1,4 +1,4 @@
-import { REST_GET, REST_POST } from "@payloadcms/next/routes";
+import { REST_GET, REST_PATCH, REST_POST } from "@payloadcms/next/routes";
 import { getPayload, type Payload, ValidationError } from "payload";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadTenant } from "@/availability/service";
@@ -13,10 +13,11 @@ let payload: Payload;
 
 const restGet = REST_GET(config);
 const restPost = REST_POST(config);
+const restPatch = REST_PATCH(config);
 
 /** Calls the real /api route handler, the same way Next.js would. */
 async function api(
-	method: "GET" | "POST",
+	method: "GET" | "POST" | "PATCH",
 	path: string,
 	{ apiKey, body }: { apiKey?: string; body?: unknown } = {},
 ) {
@@ -30,7 +31,7 @@ async function api(
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
 	const slug = url.pathname.replace(/^\/api\//, "").split("/");
-	const handler = method === "GET" ? restGet : restPost;
+	const handler = { GET: restGet, POST: restPost, PATCH: restPatch }[method];
 	const response = await handler(request, {
 		params: Promise.resolve({ slug }),
 	});
@@ -1152,6 +1153,33 @@ describe("availability rules + configurator API", () => {
 				payload.create({
 					collection: "skus",
 					data: { product: c.cap, productOptionValues: [c.one, c.black] },
+				}),
+			).rejects.toMatchObject({ status: 409 });
+		});
+
+		it("an update that leaves the values alone cannot clear or change the SKU's key", async () => {
+			const key = async () =>
+				(
+					await payload.findByID({
+						collection: "skus",
+						id: c.skuBlack,
+						depth: 0,
+					})
+				).combinationKey;
+			const before = await key();
+			expect(before).toBeTruthy();
+			for (const combinationKey of [null, "tampered"]) {
+				await api("PATCH", `/skus/${c.skuBlack}`, {
+					apiKey: f.internal.key,
+					body: { combinationKey },
+				});
+				expect(await key()).toBe(before);
+			}
+			// So the same combination is still refused
+			await expect(
+				payload.create({
+					collection: "skus",
+					data: { product: c.cap, productOptionValues: [c.black, c.one] },
 				}),
 			).rejects.toMatchObject({ status: 409 });
 		});

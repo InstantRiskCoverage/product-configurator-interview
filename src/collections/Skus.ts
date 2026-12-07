@@ -56,7 +56,13 @@ export const Skus: CollectionConfig = {
 					Boolean(originalDoc?.combinationKey) &&
 					productId === relationId(originalDoc?.product) &&
 					sameIds(valueIds, relationIds(originalDoc?.productOptionValues));
-				if (unchanged) return data;
+				if (unchanged) {
+					// The key is derived, never taken from the caller: keep the
+					// stored one so an update cannot clear it and free the
+					// combination for a duplicate.
+					data.combinationKey = originalDoc.combinationKey;
+					return data;
+				}
 
 				await assertValidSkuValues(req, productId, valueIds);
 
