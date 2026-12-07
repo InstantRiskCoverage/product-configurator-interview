@@ -1,5 +1,6 @@
 import type { CollectionConfig } from "payload";
 import { internalOnly, tenantRead } from "@/access/tenancy";
+import { refuseDeleteWhileReferenced } from "./catalogGuards";
 import { generalStatusField, handleField, titleField } from "./common";
 import { refreshRuleLabelsOnRename } from "./ruleLabels";
 
@@ -15,6 +16,9 @@ export const Organizations: CollectionConfig = {
 		useAsTitle: "title",
 	},
 	hooks: {
+		beforeDelete: [
+			refuseDeleteWhileReferenced("organizations", "organization"),
+		],
 		// Rule labels include the tenant's title
 		afterChange: [refreshRuleLabelsOnRename("organization")],
 	},

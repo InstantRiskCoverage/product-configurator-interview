@@ -40,7 +40,17 @@ export const ProductOptions: CollectionConfig = {
 	fields: [
 		handleField,
 		titleField,
-		generalStatusField,
+		{
+			...generalStatusField,
+			// Every SKU needs a value for each active option, so an option that
+			// starts active would make every existing SKU unsellable at once.
+			// Start as draft; activate once the SKUs have a value for it.
+			defaultValue: "draft",
+			admin: {
+				description:
+					"Activating an option means every SKU of the product needs a value for it. SKUs without one stop selling.",
+			},
+		},
 		{
 			name: "product",
 			type: "relationship",

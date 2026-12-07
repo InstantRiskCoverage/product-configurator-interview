@@ -154,3 +154,75 @@ export async function assertValidSkuValues(
 		}
 	}
 }
+
+/** Something that points at a record, for the delete guards below. */
+interface Reference {
+	collection:
+		| "productOptions"
+		| "skus"
+		| "availabilityRules"
+		| "organizations"
+		| "locations"
+		| "users";
+	field: string;
+	noun: string;
+}
+
+const RULES = (field: string): Reference => ({
+	collection: "availabilityRules",
+	field,
+	noun: "availability rule(s) (archived ones count too)",
+});
+const USERS = (field: string): Reference => ({
+	collection: "users",
+	field,
+	noun: "user(s)",
+});
+
+/** What points at each kind of record that can be refused deletion. */
+export const REFERENCES = {
+	products: [
+		{ collection: "productOptions", field: "product", noun: "option(s)" },
+		{ collection: "skus", field: "product", noun: "SKU(s)" },
+		RULES("product"),
+	],
+	clients: [
+		{ collection: "organizations", field: "client", noun: "organization(s)" },
+		RULES("client"),
+		USERS("client"),
+	],
+	organizations: [
+		{ collection: "locations", field: "organization", noun: "location(s)" },
+		RULES("organization"),
+		USERS("organization"),
+	],
+	locations: [RULES("location"), USERS("location")],
+} satisfies Record<string, Reference[]>;
+
+/**
+ * beforeDelete hook: refuses to delete a product or tenant while anything still
+ * points at it. The database would otherwise either refuse with a raw error
+ * (a 500) or clear the reference, leaving e.g. a rule with no tenant or a
+ * customer user bound to nothing. Archive it instead.
+ */
+export const refuseDeleteWhileReferenced =
+	(what: keyof typeof REFERENCES, title: string) =>
+	async ({ id, req }: { id: number | string; req: PayloadRequest }) => {
+		const counts = await Promise.all(
+			REFERENCES[what].map(async ({ collection, field, noun }) => {
+				const { totalDocs } = await req.payload.count({
+					collection,
+					where: { [field]: { equals: id } },
+					req,
+				});
+				return totalDocs > 0 ? `${totalDocs} ${noun}` : null;
+			}),
+		);
+		const inUse = counts.filter((count) => count !== null);
+		if (inUse.length > 0) {
+			throw new APIError(
+				`This ${title} is still used by ${inUse.join(", ")}, so it cannot be deleted. Archive it instead.`,
+				409,
+			);
+		}
+	};

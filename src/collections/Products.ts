@@ -1,5 +1,6 @@
 import type { CollectionConfig } from "payload";
 import { catalogRead, internalOnly } from "@/access/tenancy";
+import { refuseDeleteWhileReferenced } from "./catalogGuards";
 import { generalStatusField, handleField, titleField } from "./common";
 import { refreshRuleLabelsOnRename } from "./ruleLabels";
 import { refreshSkuLabels } from "./skuLabels";
@@ -16,6 +17,7 @@ export const Products: CollectionConfig = {
 		useAsTitle: "title",
 	},
 	hooks: {
+		beforeDelete: [refuseDeleteWhileReferenced("products", "product")],
 		afterChange: [
 			// Rule labels include the product title
 			refreshRuleLabelsOnRename("product"),

@@ -262,14 +262,18 @@ function productLevelExclusions(
 		});
 	}
 
+	// A block is not a grant: same definition as catalog read access
 	const entitled = rules.some(
-		(rule) => rule.level === "client" && rule.source === "internal",
+		(rule) =>
+			rule.level === "client" &&
+			rule.source === "internal" &&
+			rule.mode !== "block",
 	);
 	if (!entitled) {
 		exclusions.push({
 			code: "NOT_ENTITLED",
 			level: "client",
-			message: `The client "${tenant.client.title}" has no internal rule for "${product.title}".`,
+			message: `The client "${tenant.client.title}" has no internal grant for "${product.title}".`,
 		});
 	}
 

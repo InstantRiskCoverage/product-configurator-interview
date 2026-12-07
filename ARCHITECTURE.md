@@ -100,8 +100,8 @@ imports, so it is unit tested directly and could back other callers (quote
 and bind, a GraphQL resolver, a background job) unchanged.
 
 1. **Opt-in entitlement.** A product is available only under a client with an
-   active internal client-level rule for it. Adding a product to the catalog
-   never exposes it to existing clients.
+   active internal client-level rule for it that is not a `block`. Adding a
+   product to the catalog never exposes it to existing clients.
 2. **Status.** The client, organization, location and product must be active.
    SKUs that use an inactive option or value drop out.
 3. **Intersection.** A SKU must pass every active rule on the location's client,
@@ -164,7 +164,10 @@ when the column was added.
   SKU must have exactly one value for each active option of its product, and
   every value must belong to that product. The resolver also refuses to sell a
   SKU that breaks this (one saved before these checks, say), with the code
-  `SKU_MALFORMED`.
+  `SKU_MALFORMED`. New options therefore start as `draft`: an option created
+  active would make every existing SKU of a live product unsellable at once.
+  To add an option to a live product, create it as draft, create the SKUs that
+  use its values, then activate it to switch over.
 - **One SKU per combination.** Two SKUs with the same values would make a
   selection ambiguous at bind time. A hidden unique `combinationKey` column
   (product and sorted value IDs) enforces this, with the same 409 pre-check
@@ -179,6 +182,11 @@ when the column was added.
     non-archived rule cannot be deleted;
   - an option that still has values cannot be deleted or moved to another
     product;
+  - a product, client, organization or location that anything still points at
+    (options, SKUs, child tenants, rules including archived ones, customer
+    users) cannot be deleted. The database would otherwise refuse with a raw
+    500, or clear the reference and leave a rule with no tenant. Archive it
+    instead;
   - as a second line of defence, an `allowOnly` rule with any selection the
     resolver cannot match allows nothing. Dropping only the unmatched value
     would turn "Black and Small" into "Black, any size".

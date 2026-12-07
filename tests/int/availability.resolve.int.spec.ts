@@ -88,6 +88,17 @@ describe("resolveAvailability", () => {
 		]);
 	});
 
+	it("a client block alone is not an entitlement, and explain says both", () => {
+		const result = resolveAvailability(tenant, product, [
+			rule({ mode: "block" }),
+		]);
+		expect(result.available).toBe(false);
+		expect(result.productExclusions.map((e) => e.code)).toEqual([
+			"NOT_ENTITLED",
+			"BLOCKED",
+		]);
+	});
+
 	it("does not treat a customer client rule as entitlement", () => {
 		const result = resolveAvailability(tenant, product, [
 			rule({ source: "customer" }),

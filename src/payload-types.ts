@@ -346,6 +346,9 @@ export interface ProductOption {
   id: number;
   handle: string;
   title: string;
+  /**
+   * Activating an option means every SKU of the product needs a value for it. SKUs without one stop selling.
+   */
   status: 'draft' | 'active' | 'archived';
   product: number | Product;
   values?: {

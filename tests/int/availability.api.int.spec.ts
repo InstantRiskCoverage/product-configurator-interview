@@ -1,4 +1,9 @@
-import { REST_GET, REST_PATCH, REST_POST } from "@payloadcms/next/routes";
+import {
+	REST_DELETE,
+	REST_GET,
+	REST_PATCH,
+	REST_POST,
+} from "@payloadcms/next/routes";
 import { getPayload, type Payload, ValidationError } from "payload";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadTenant } from "@/availability/service";
@@ -14,10 +19,11 @@ let payload: Payload;
 const restGet = REST_GET(config);
 const restPost = REST_POST(config);
 const restPatch = REST_PATCH(config);
+const restDelete = REST_DELETE(config);
 
 /** Calls the real /api route handler, the same way Next.js would. */
 async function api(
-	method: "GET" | "POST" | "PATCH",
+	method: "GET" | "POST" | "PATCH" | "DELETE",
 	path: string,
 	{ apiKey, body }: { apiKey?: string; body?: unknown } = {},
 ) {
@@ -31,7 +37,12 @@ async function api(
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
 	const slug = url.pathname.replace(/^\/api\//, "").split("/");
-	const handler = { GET: restGet, POST: restPost, PATCH: restPatch }[method];
+	const handler = {
+		GET: restGet,
+		POST: restPost,
+		PATCH: restPatch,
+		DELETE: restDelete,
+	}[method];
 	const response = await handler(request, {
 		params: Promise.resolve({ slug }),
 	});
@@ -1148,6 +1159,31 @@ describe("availability rules + configurator API", () => {
 			expect(await capSkus()).toEqual([c.skuBlack]);
 		});
 
+		it("a new option starts as draft, so it does not take the product offline", async () => {
+			const before = await capSkus();
+			expect(before.length).toBeGreaterThan(0);
+			const material = await payload.create({
+				collection: "productOptions",
+				// No status: the default applies
+				data: {
+					handle: "cap-material",
+					title: "Material",
+					product: c.cap,
+				} as never,
+			});
+			expect(material.status).toBe("draft");
+			expect(await capSkus()).toEqual(before);
+			// Activating it before the SKUs have a material is what would
+			await payload.update({
+				collection: "productOptions",
+				id: material.id,
+				data: { status: "active" },
+			});
+			expect(await capSkus()).toEqual([]);
+			await payload.delete({ collection: "productOptions", id: material.id });
+			expect(await capSkus()).toEqual(before);
+		});
+
 		it("rejects a second SKU with the same combination", async () => {
 			await expect(
 				payload.create({
@@ -1424,6 +1460,113 @@ describe("availability rules + configurator API", () => {
 			} finally {
 				spy.mockRestore();
 			}
+		});
+	});
+
+	describe("deleting products and tenants", () => {
+		it("refuses while anything still points at them, and says what", async () => {
+			const create = payload.create.bind(payload);
+			const client = await create({
+				collection: "clients",
+				data: {
+					handle: "client-e",
+					title: "client-e",
+					status: "active",
+					legal_name: "e",
+					legal_address: "-",
+				},
+			});
+			const org = await create({
+				collection: "organizations",
+				data: {
+					handle: "e-main",
+					title: "e-main",
+					status: "active",
+					client: client.id,
+				},
+			});
+			const location = await create({
+				collection: "locations",
+				data: {
+					title: "E1",
+					status: "active",
+					organization: org.id,
+					address: "-",
+				},
+			});
+			const scarf = await create({
+				collection: "products",
+				data: {
+					handle: "scarf",
+					title: "Scarf",
+					status: "active",
+					attributes: {},
+				},
+			});
+			const grant = await create({
+				collection: "availabilityRules",
+				data: {
+					client: client.id,
+					product: scarf.id,
+					source: "internal",
+					status: "active",
+					mode: "allowAll",
+				},
+			});
+			// Archived rules count too: deleting would leave them without a tenant
+			const archived = await create({
+				collection: "availabilityRules",
+				data: {
+					location: location.id,
+					product: scarf.id,
+					source: "internal",
+					status: "archived",
+					mode: "block",
+				},
+			});
+			const user = await create({
+				collection: "users",
+				data: {
+					email: "e1@test.local",
+					password: "pw-not-used",
+					role: "customer",
+					location: location.id,
+				},
+			});
+
+			const refused = async (
+				collection: "products" | "clients" | "organizations" | "locations",
+				id: number,
+				mentions: string[],
+			) => {
+				const error = await payload
+					.delete({ collection, id })
+					.then(() => null)
+					.catch((e) => e);
+				expect(error?.status).toBe(409);
+				for (const word of mentions) expect(error.message).toContain(word);
+			};
+			await refused("products", scarf.id, ["2 availability rule(s)"]);
+			await refused("clients", client.id, ["1 organization(s)", "rule"]);
+			await refused("organizations", org.id, ["1 location(s)"]);
+			await refused("locations", location.id, ["rule", "1 user(s)"]);
+			// Over REST too, as a 409 rather than a database error
+			const rest = await api("DELETE", `/products/${scarf.id}`, {
+				apiKey: f.internal.key,
+			});
+			expect(rest.status).toBe(409);
+
+			// Once nothing points at them, they can be deleted, bottom up
+			await payload.delete({ collection: "users", id: user.id });
+			await payload.delete({
+				collection: "availabilityRules",
+				id: archived.id,
+			});
+			await payload.delete({ collection: "locations", id: location.id });
+			await payload.delete({ collection: "organizations", id: org.id });
+			await payload.delete({ collection: "availabilityRules", id: grant.id });
+			await payload.delete({ collection: "clients", id: client.id });
+			await payload.delete({ collection: "products", id: scarf.id });
 		});
 	});
 });
