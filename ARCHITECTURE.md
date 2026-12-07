@@ -205,7 +205,7 @@ sequenceDiagram
     Res-->>API: Pruned options (locked/defaultValueId) + valid SKUs
     API-->>UI: 200 OK { options, skus, availabilityVersion }
 
-    Note over UI: User configures options; UI cross-filters SKUs locally
+    Note over UI: User configures options, and the UI cross-filters SKUs locally
 
     UI->>API: POST /api/v1/locations/:id/products/:handle/validate { skuId, availabilityVersion }
     API->>DB: Load tenant chain, active rules & product graph (current state)
