@@ -846,4 +846,246 @@ describe("availability rules + configurator API", () => {
 			});
 		});
 	});
+
+	describe("catalog integrity", () => {
+		// A separate client and product so these tests cannot affect the others
+		const c = {} as {
+			location: number;
+			cap: number;
+			colourOpt: number;
+			black: number;
+			red: number;
+			blue: number;
+			one: number;
+			skuBlack: number;
+			skuRed: number;
+			skuBlue: number;
+			allowBlack: number;
+		};
+
+		beforeAll(async () => {
+			const create = payload.create.bind(payload);
+			const client = await create({
+				collection: "clients",
+				data: {
+					handle: "client-c",
+					title: "client-c",
+					status: "active",
+					legal_name: "c",
+					legal_address: "-",
+				},
+			});
+			const org = await create({
+				collection: "organizations",
+				data: {
+					handle: "c-main",
+					title: "c-main",
+					status: "active",
+					client: client.id,
+				},
+			});
+			c.location = (
+				await create({
+					collection: "locations",
+					data: {
+						title: "C1",
+						status: "active",
+						organization: org.id,
+						address: "-",
+					},
+				})
+			).id;
+			c.cap = (
+				await create({
+					collection: "products",
+					data: {
+						handle: "cap",
+						title: "Cap",
+						status: "active",
+						attributes: {},
+					},
+				})
+			).id;
+			c.colourOpt = (
+				await create({
+					collection: "productOptions",
+					data: {
+						handle: "cap-colour",
+						title: "Colour",
+						status: "active",
+						product: c.cap,
+					},
+				})
+			).id;
+			const sizeOpt = (
+				await create({
+					collection: "productOptions",
+					data: {
+						handle: "cap-size",
+						title: "Size",
+						status: "active",
+						product: c.cap,
+					},
+				})
+			).id;
+			const value = async (handle: string, productOption: number) =>
+				(
+					await create({
+						collection: "productOptionValues",
+						data: { handle, title: handle, status: "active", productOption },
+					})
+				).id;
+			c.black = await value("cap-black", c.colourOpt);
+			c.red = await value("cap-red", c.colourOpt);
+			c.blue = await value("cap-blue", c.colourOpt);
+			c.one = await value("cap-one", sizeOpt);
+			const sku = async (colour: number) =>
+				(
+					await create({
+						collection: "skus",
+						data: { product: c.cap, productOptionValues: [colour, c.one] },
+					})
+				).id;
+			c.skuBlack = await sku(c.black);
+			c.skuRed = await sku(c.red);
+			c.skuBlue = await sku(c.blue);
+			c.allowBlack = (
+				await create({
+					collection: "availabilityRules",
+					data: {
+						client: client.id,
+						product: c.cap,
+						source: "internal",
+						mode: "allowOnly",
+						optionValues: [c.black],
+						status: "active",
+					},
+				})
+			).id;
+		});
+
+		const capSkus = async () =>
+			(
+				await api("GET", `/v1/locations/${c.location}/products/cap`)
+			).body.skus?.map((s: { id: number }) => s.id) ?? [];
+
+		it("customers cannot read rule history", async () => {
+			await expect(
+				payload.findVersions({
+					collection: "availabilityRules",
+					...asCustomer(f.customerEast),
+				}),
+			).rejects.toMatchObject({ status: 403 });
+			const res = await api("GET", "/availabilityRules/versions", {
+				apiKey: f.customerEast.key,
+			});
+			expect(res.status).toBe(403);
+			// Staff still can
+			const staff = await api("GET", "/availabilityRules/versions", {
+				apiKey: f.internal.key,
+			});
+			expect(staff.status).toBe(200);
+			expect(staff.body.totalDocs).toBeGreaterThan(0);
+		});
+
+		it("a value or SKU used by a live rule cannot be deleted", async () => {
+			expect(await capSkus()).toEqual([c.skuBlack]);
+			await expect(
+				payload.delete({ collection: "productOptionValues", id: c.black }),
+			).rejects.toMatchObject({
+				status: 409,
+				message: expect.stringMatching(/rule/),
+			});
+
+			const allowSku = await payload.create({
+				collection: "availabilityRules",
+				data: {
+					location: c.location,
+					product: c.cap,
+					source: "internal",
+					mode: "allowOnly",
+					skus: [c.skuBlack],
+					status: "active",
+				},
+			});
+			await expect(
+				payload.delete({ collection: "skus", id: c.skuBlack }),
+			).rejects.toMatchObject({
+				status: 409,
+				message: expect.stringMatching(/rule/),
+			});
+			await payload.update({
+				collection: "availabilityRules",
+				id: allowSku.id,
+				data: { status: "archived" },
+			});
+
+			// The allowlist still holds
+			expect(await capSkus()).toEqual([c.skuBlack]);
+		});
+
+		it("a value used by a SKU cannot be deleted", async () => {
+			await expect(
+				payload.delete({ collection: "productOptionValues", id: c.blue }),
+			).rejects.toMatchObject({
+				status: 409,
+				message: expect.stringMatching(/SKU/),
+			});
+		});
+
+		it("SKUs need exactly one value for each of the product's options", async () => {
+			const make = (productOptionValues: number[]) =>
+				payload.create({
+					collection: "skus",
+					data: { product: c.cap, productOptionValues },
+				});
+			await expect(make([c.black, c.red, c.one])).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/more than one value/),
+			});
+			await expect(make([c.black])).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/no value for/),
+			});
+			await expect(make([c.black, f.size.M])).rejects.toMatchObject({
+				status: 400,
+				message: expect.stringMatching(/belong/),
+			});
+			await expect(
+				payload.update({
+					collection: "skus",
+					id: c.skuRed,
+					data: { productOptionValues: [c.black, c.red, c.one] },
+				}),
+			).rejects.toMatchObject({ status: 400 });
+		});
+
+		it("an older malformed SKU never sells, and does not block renames", async () => {
+			// Simulate a SKU saved before validation existed: two colours
+			const legacy = await payload.create({
+				collection: "skus",
+				data: { product: c.cap, productOptionValues: [c.black, c.one] },
+			});
+			await payload.db.updateOne({
+				collection: "skus",
+				id: legacy.id,
+				data: { productOptionValues: [c.black, c.red, c.one] },
+			});
+			expect(await capSkus()).toEqual([c.skuBlack]);
+
+			// Renaming the product re-saves every SKU's label without tripping
+			// over the malformed one
+			await payload.update({
+				collection: "products",
+				id: c.cap,
+				data: { title: "Cap 2" },
+			});
+			const relabelled = await payload.findByID({
+				collection: "skus",
+				id: c.skuBlack,
+				depth: 0,
+			});
+			expect(relabelled.label).toBe("Cap 2 — cap-black / cap-one");
+		});
+	});
 });

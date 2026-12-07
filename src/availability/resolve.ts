@@ -80,6 +80,7 @@ export type ExclusionCode =
 	| "NOT_ENTITLED"
 	| "BLOCKED"
 	| "CATALOG_INACTIVE"
+	| "SKU_MALFORMED"
 	| "VALUE_NOT_ALLOWED"
 	| "SKU_NOT_ALLOWED"
 	| "VALUE_EXCLUDED"
@@ -182,7 +183,12 @@ export function resolveAvailability(
 	const survivingValueIds = new Set<number>();
 
 	for (const sku of product.skus) {
-		const exclusions = catalogExclusions(sku, optionByValueId, valueById);
+		const exclusions = catalogExclusions(
+			sku,
+			product.options,
+			optionByValueId,
+			valueById,
+		);
 		for (const filter of filters) exclusions.push(...filter(sku));
 
 		if (exclusions.length > 0) {
@@ -282,10 +288,36 @@ function productLevelExclusions(
 
 function catalogExclusions(
 	sku: CatalogSku,
+	options: CatalogOption[],
 	optionByValueId: Map<number, CatalogOption>,
 	valueById: Map<number, CatalogValue>,
 ): Exclusion[] {
 	const exclusions: Exclusion[] = [];
+
+	// A SKU is one value for each of the product's options. Anything else
+	// (two colours, or no colour) cannot be sold or shown correctly.
+	const valuesPerOption = new Map<number, number>();
+	for (const valueId of sku.optionValueIds) {
+		const option = optionByValueId.get(valueId);
+		if (option) {
+			valuesPerOption.set(option.id, (valuesPerOption.get(option.id) ?? 0) + 1);
+		}
+	}
+	for (const option of options) {
+		const count = valuesPerOption.get(option.id) ?? 0;
+		if (count > 1) {
+			exclusions.push({
+				code: "SKU_MALFORMED",
+				message: `This SKU has more than one value for "${option.title}".`,
+			});
+		} else if (count === 0 && option.status === "active") {
+			exclusions.push({
+				code: "SKU_MALFORMED",
+				message: `This SKU has no value for "${option.title}".`,
+			});
+		}
+	}
+
 	for (const valueId of sku.optionValueIds) {
 		const value = valueById.get(valueId);
 		const option = optionByValueId.get(valueId);
@@ -359,6 +391,19 @@ function compileRule(
 		const allowed = allowedByOption.get(option.id) ?? new Set<number>();
 		allowed.add(valueId);
 		allowedByOption.set(option.id, allowed);
+	}
+
+	// An allowlist that allows nothing it can resolve (its values or SKUs were
+	// deleted, or belong to another product) must not turn into "allow all".
+	if (allowedByOption.size === 0 && skuIds.size === 0) {
+		return () => [
+			{
+				...ref,
+				code: "VALUE_NOT_ALLOWED",
+				message:
+					"This allow-only rule has no valid selection, so it allows nothing.",
+			},
+		];
 	}
 
 	return (sku) => {

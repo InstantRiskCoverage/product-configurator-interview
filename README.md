@@ -149,6 +149,10 @@ came out available. Store it with a quote and send it back at bind time to find
 out whether a rule or the catalog changed in between (for example, a SKU or
 option value was archived).
 
+If the whole product is no longer sold at the location by bind time, `validate`
+returns **404** rather than `availabilityChanged` (see above). Checkout clients
+should treat a 404 from `validate` as a failed validation and re-quote.
+
 ### Tests
 
 `pnpm test:int` runs against a throwaway database in `.vitest/`, so it never

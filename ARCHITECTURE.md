@@ -127,6 +127,9 @@ Users have a `role`:
   - Cannot see internal rules (their `reason` may hold underwriting notes),
     change the catalog or tenants, create users, or change their own role or
     tenant.
+  - Cannot read rule history (`/api/availabilityRules/versions`). Payload
+    checks history access separately from `read`, and old versions include
+    internal rules, so history is staff-only.
 
 Access is enforced in Payload access functions and hooks on the collections,
 so it holds for the REST API, GraphQL and the admin panel alike. The public
@@ -150,6 +153,19 @@ when the column was added.
 - **Selections belong to the product.** Option values and SKUs on a rule must
   be part of the rule's product. `allowOnly` and `exclude` need at least one
   selection; `allowAll` and `block` clear any.
+- **SKUs are well formed.** On create, or when its product or values change, a
+  SKU must have exactly one value for each active option of its product, and
+  every value must belong to that product. The resolver also refuses to sell a
+  SKU that breaks this (one saved before these checks, say), with the code
+  `SKU_MALFORMED`.
+- **Deleting does not widen.** Deleting a record clears relationships that
+  point at it. An allowlist that lost its only value would otherwise allow
+  everything. So:
+  - an option value used by a SKU or by a non-archived rule cannot be deleted
+    (archive it instead), and a SKU used by a non-archived rule cannot be
+    deleted;
+  - as a second line of defence, an `allowOnly` rule with no selection the
+    resolver can match allows nothing rather than everything.
 - **Nothing is silently capped.** Every load uses `pagination: false` with no
   limit. A truncated rule list would make *more* SKUs available, so the system
   must never drop rules to save a query.
@@ -175,7 +191,12 @@ sequenceDiagram
     API->>DB: Load tenant chain, active rules & product graph (current state)
     API->>Res: resolveAvailability(tenant, product, rules)
     Res-->>API: Current valid SKUs + current availabilityVersion
-    API-->>UI: 200 OK { valid, sku, availabilityVersion, availabilityChanged }
+    alt Product still sold at this location
+        API-->>UI: 200 OK { valid, sku, availabilityVersion, availabilityChanged }
+    else Product no longer sold here (or never existed)
+        API-->>UI: 404 Not Found (no availabilityChanged)
+        Note over UI: Treat as a failed validation: re-quote
+    end
 ```
 
 Rules and the catalog change over time, but a quote is made at one moment and
@@ -184,6 +205,12 @@ rules that applied (id and last edit) and of the SKUs that came out available.
 Store it with the quote and send it to `validate` at bind time;
 `availabilityChanged: true` means a rule or the catalog changed in between,
 for example a SKU or option value was archived.
+
+If the whole product stops being sold at the location between quote and bind
+(blocked, entitlement removed, product archived), public `validate` answers
+**404**, without `availabilityChanged`: the same answer as for a product that
+never existed, so the API does not reveal which products exist. Checkout
+clients must treat a 404 from `validate` as a failed validation and re-quote.
 
 ## Decisions and trade-offs
 

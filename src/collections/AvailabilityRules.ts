@@ -3,6 +3,7 @@ import { APIError, ValidationError } from "payload";
 import {
 	authenticated,
 	getCustomerTenancy,
+	internalOnly,
 	isCustomer,
 	isInternal,
 	isScopeManageable,
@@ -85,6 +86,9 @@ export const AvailabilityRules: CollectionConfig = {
 		create: authenticated,
 		update: async ({ req }) => customerManagedRules(req),
 		delete: async ({ req }) => customerManagedRules(req),
+		// Payload checks history separately from `read` and defaults to "any
+		// signed-in user". Old versions include internal rules and their notes.
+		readVersions: internalOnly,
 	},
 	hooks: {
 		beforeValidate: [

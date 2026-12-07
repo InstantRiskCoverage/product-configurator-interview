@@ -1,5 +1,6 @@
 import type { CollectionConfig } from "payload";
 import { authenticated, internalOnly } from "@/access/tenancy";
+import { assertOptionValueDeletable } from "./catalogGuards";
 import {
 	generalStatusField,
 	handleField,
@@ -20,6 +21,9 @@ export const ProductOptionValues: CollectionConfig = {
 		useAsTitle: "title",
 	},
 	hooks: {
+		beforeDelete: [
+			({ id, req }) => assertOptionValueDeletable(req, Number(id)),
+		],
 		afterChange: [
 			// SKU labels include value titles, ordered by option
 			async ({ doc, previousDoc, operation, req }) => {

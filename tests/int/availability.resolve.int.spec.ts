@@ -273,4 +273,43 @@ describe("resolveAvailability", () => {
 			},
 		]);
 	});
+
+	it("an allowOnly rule whose selections no longer resolve allows nothing", () => {
+		// e.g. the allowed value was deleted and the relationship was cleared
+		const emptied = resolveAvailability(tenant, product, [
+			rule({ mode: "allowOnly" }),
+		]);
+		expect(emptied.skus).toEqual([]);
+		const unknown = resolveAvailability(tenant, product, [
+			rule({ mode: "allowOnly", optionValueIds: [999] }),
+		]);
+		expect(unknown.skus).toEqual([]);
+		expect(unknown.excludedSkus[0].exclusions[0].code).toBe(
+			"VALUE_NOT_ALLOWED",
+		);
+	});
+
+	it("rejects malformed SKUs: two values for one option, or a missing option", () => {
+		const malformed: CatalogProduct = {
+			...product,
+			skus: [
+				...product.skus,
+				{ id: 1, optionValueIds: [SIZE.M, COLOUR.BLACK, COLOUR.RED] },
+				{ id: 2, optionValueIds: [SIZE.M] },
+			],
+		};
+		const result = resolveAvailability(tenant, malformed, [
+			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK] }),
+		]);
+		const ids = result.skus.map((s) => s.id);
+		expect(ids).not.toContain(1);
+		expect(ids).not.toContain(2);
+		expect(ids).toHaveLength(3);
+		const reasons = (id: number) =>
+			result.excludedSkus
+				.find((s) => s.id === id)
+				?.exclusions.map((e) => e.code);
+		expect(reasons(1)).toContain("SKU_MALFORMED");
+		expect(reasons(2)).toContain("SKU_MALFORMED");
+	});
 });
