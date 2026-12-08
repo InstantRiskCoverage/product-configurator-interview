@@ -8,6 +8,7 @@ import {
 	getPayload,
 	type Payload,
 	type RowField,
+	type SelectField,
 	ValidationError,
 } from "payload";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -831,6 +832,31 @@ describe("availability rules + configurator API", () => {
 			expect(shows({ role: "internal" }, f.internal.user)).toBe(false);
 			expect(shows({}, null)).toBe(false);
 			expect(shows({ role: "customer" }, null)).toBe(false);
+		});
+
+		it("the create-first-user screen does not offer a role", () => {
+			// That user always becomes internal, so a role picker there would
+			// offer a choice that has no effect. Signed-in users still see it.
+			const role = Users.fields.find(
+				(field): field is SelectField =>
+					field.type === "select" && field.name === "role",
+			);
+			const condition = role?.admin?.condition;
+			if (!condition) throw new Error("role field has no condition");
+			const shows = (user: User | null) =>
+				condition(
+					{},
+					{},
+					{
+						blockData: {},
+						operation: "create",
+						path: [],
+						user: user ? { ...user, collection: "users" } : null,
+					},
+				);
+			expect(shows(null)).toBe(false);
+			expect(shows(f.internal.user)).toBe(true);
+			expect(shows(f.customerEast.user)).toBe(true);
 		});
 
 		it("customer users must be bound to exactly one tenant", async () => {

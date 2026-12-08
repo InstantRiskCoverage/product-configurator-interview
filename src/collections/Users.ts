@@ -99,6 +99,9 @@ export const Users: CollectionConfig = {
 			admin: {
 				description:
 					"Internal users manage everything. Customers see and manage only their own part of the tenant tree.",
+				// Hidden when nobody is signed in, which is only the "create first
+				// user" screen: that user always becomes internal (see the hook).
+				condition: (_data, _siblingData, { user }) => Boolean(user),
 			},
 		},
 		...scopeFields({
