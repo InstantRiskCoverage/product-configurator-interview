@@ -1,10 +1,33 @@
 import type { CollectionConfig } from "payload";
-import { generalStatusField, handleField, titleField } from "./common";
+import { internalOnly, tenantRead } from "@/access/tenancy";
+import { refuseDeleteWhileReferenced } from "./catalogGuards";
+import {
+	generalStatusField,
+	handleField,
+	JOIN_COLUMNS,
+	titleField,
+} from "./common";
+import { refreshGrantLabelsOnRename } from "./grantLabels";
+import { refreshRuleLabelsOnRename } from "./ruleLabels";
 
 export const Clients: CollectionConfig = {
 	slug: "clients",
+	access: {
+		read: tenantRead("clients"),
+		create: internalOnly,
+		update: internalOnly,
+		delete: internalOnly,
+	},
 	admin: {
 		useAsTitle: "title",
+	},
+	hooks: {
+		beforeDelete: [refuseDeleteWhileReferenced("clients", "client")],
+		// Rule and grant labels include the client's title
+		afterChange: [
+			refreshRuleLabelsOnRename("client"),
+			refreshGrantLabelsOnRename("client"),
+		],
 	},
 	fields: [
 		titleField,
@@ -27,6 +50,14 @@ export const Clients: CollectionConfig = {
 			label: "Organizations",
 			type: "join",
 			collection: "organizations",
+			on: "client",
+			admin: { defaultColumns: JOIN_COLUMNS.organizations },
+		},
+		{
+			name: "availabilityRules",
+			label: "Availability Rules",
+			type: "join",
+			collection: "availabilityRules",
 			on: "client",
 		},
 	],
