@@ -25,6 +25,12 @@ this repo, skip to [Development](#development).
 
 ### Development
 
+> **Start this branch with a fresh database.** It changes the schema, and
+> Payload's automatic schema sync in development cannot upgrade a database
+> created on `main`: it fails with `index product_options_handle_idx already
+> exists`. If you already have `product-configurator-interview.db`, move it aside
+> (or point `DATABASE_URL` in `.env` at a new file) before `pnpm dev`.
+
 1. First [clone the repo](#clone) if you have not done so already
 2. `cd my-project && cp .env.example .env` to copy the example environment variables.
 3. `pnpm install && pnpm dev` to install dependencies and start the dev server. The

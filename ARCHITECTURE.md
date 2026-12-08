@@ -327,6 +327,13 @@ and products by their existing handle. Adding a required unique `handle` to
 locations or a `skuCode` to SKUs would need a backfill of existing rows, so it
 was left for when there is a concrete need.
 
+**No migrations yet.** Like the starter, this relies on Payload's development
+schema sync, which cannot upgrade a database created on `main`. New options
+default to `draft`, so SQLite has to rebuild the `product_options` table, and the
+rebuild fails on the table's existing handle index. Reviewers therefore start
+from a fresh database. A real upgrade would use a reviewed Payload migration,
+then run `pnpm backfill:skus` to label and key the existing SKUs.
+
 **SKU labels are derived, not identifiers.** SKUs get a read-only `label`
 (e.g. "Moose T-Shirt — Black / Flat / Small", values in option order) so admin
 pickers are readable. It is rebuilt whenever a SKU, its product's title or one
