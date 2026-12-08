@@ -4,12 +4,18 @@ import {
 	REST_PATCH,
 	REST_POST,
 } from "@payloadcms/next/routes";
-import { getPayload, type Payload, ValidationError } from "payload";
+import {
+	getPayload,
+	type Payload,
+	type RowField,
+	ValidationError,
+} from "payload";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadTenant } from "@/availability/service";
 import { isDuplicateRuleError } from "@/collections/AvailabilityRules";
 import { isDuplicateGrantError } from "@/collections/CatalogGrants";
 import { backfillSkuLabels } from "@/collections/skuLabels";
+import { Users } from "@/collections/Users";
 import config from "@/payload.config";
 import type { User } from "@/payload-types";
 
@@ -801,6 +807,20 @@ describe("availability rules + configurator API", () => {
 				data: { email: "legacy2@test.local" },
 			});
 			expect(saved.role).toBe("internal");
+		});
+
+		it("the user form asks for a tenant unless the user is internal", () => {
+			// A new user without a role becomes a customer and must be bound to
+			// a tenant, so the tenant fields cannot wait for "Customer" to be picked.
+			const row = Users.fields.find(
+				(field): field is RowField => field.type === "row",
+			);
+			const shows = row?.admin?.condition as (
+				data: Record<string, unknown>,
+			) => boolean;
+			expect(shows({})).toBe(true);
+			expect(shows({ role: "customer" })).toBe(true);
+			expect(shows({ role: "internal" })).toBe(false);
 		});
 
 		it("customer users must be bound to exactly one tenant", async () => {

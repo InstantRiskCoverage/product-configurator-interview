@@ -104,7 +104,9 @@ export const Users: CollectionConfig = {
 		...scopeFields({
 			description:
 				"Customers only: the single client, organization or location this user belongs to.",
-			condition: (data) => data?.role === "customer",
+			// Also shown while the role is still empty: a new user without a
+			// role becomes a customer, so the form must ask for the tenant.
+			condition: (data) => data?.role !== "internal",
 		}),
 	],
 };
