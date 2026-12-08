@@ -51,7 +51,7 @@ this". Four modes cover what is needed:
 
 | Mode        | Meaning                                                                                  |
 | ----------- | ---------------------------------------------------------------------------------------- |
-| `allowAll`  | No narrowing. As an internal client rule, this is the entitlement.                       |
+| `allowAll`  | The grant: entitles the client to the product. Only internal client-level rules may use it. |
 | `allowOnly` | For each option it lists values for, the SKU's value must be one of them. If it lists SKUs, the SKU must be one of them. |
 | `exclude`   | SKUs using any listed value, and listed SKUs, are removed.                               |
 | `block`     | The product is not available at this tenant or below.                                    |
@@ -100,8 +100,10 @@ imports, so it is unit tested directly and could back other callers (quote
 and bind, a GraphQL resolver, a background job) unchanged.
 
 1. **Opt-in entitlement.** A product is available only under a client with an
-   active internal client-level rule for it that is not a `block`. Adding a
-   product to the catalog never exposes it to existing clients.
+   active internal client-level `allowAll` rule (the grant) for it. Adding a
+   product to the catalog never exposes it to existing clients, and an
+   `allowOnly` or `exclude` rule never grants, so writing a restriction for a
+   client that is not yet contracted cannot start sales.
 2. **Status.** The client, organization, location and product must be active.
    SKUs that use an inactive option or value drop out.
 3. **Intersection.** A SKU must pass every active rule on the location's client,
@@ -248,6 +250,16 @@ nullable relationships need a hook to enforce that, but they are simpler to
 query (`{ location: { in: [...] } }`), to index, to build the unique key from,
 and to join from each tenant collection. The same pattern binds customer users
 to their tenant.
+
+**The grant is an explicit mode, not any internal client rule.** An earlier
+version treated every internal client-level rule except `block` as the grant.
+That meant a rule written to *narrow* a client (say, "exclude Small") would
+also *entitle* it if no grant existed yet, so staff could start sales by adding
+a restriction. Now only `allowAll` grants, and `allowAll` is refused anywhere
+it would mean nothing (below the client, or from a customer), so every
+`allowAll` row is a grant and every other row only narrows. A separate grants
+collection would make the split even more explicit; keeping one table keeps
+one place to look for everything that affects a client.
 
 **Four modes instead of a richer rule language.** Option-level rules were left
 out: every SKU has a value for every option, so "allow only these options"

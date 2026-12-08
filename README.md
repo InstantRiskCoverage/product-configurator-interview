@@ -100,7 +100,7 @@ staff, `customer` for the client's own preferences) and a `mode`:
 
 | Mode        | Effect                                                                 |
 | ----------- | ---------------------------------------------------------------------- |
-| `allowAll`  | No narrowing. An internal client rule like this entitles the client.  |
+| `allowAll`  | The grant: entitles the client to the product. Internal client-level rules only. |
 | `allowOnly` | For each option it lists values for, SKUs must use one of them; and/or SKUs must be in its SKU list. |
 | `exclude`   | Removes SKUs that use any listed value, and any listed SKU.            |
 | `block`     | Product is not available here or below.                               |
@@ -108,14 +108,21 @@ staff, `customer` for the client's own preferences) and a `mode`:
 How availability is worked out (`src/availability/resolve.ts`, a pure function):
 
 1. A product is only available under a client with an active **internal
-   client-level rule** for it, and while the client, organization, location and
-   product are all active. New products never leak to existing clients.
+   client-level `allowAll` rule** (the grant) for it, and while the client,
+   organization, location and product are all active. New products never leak
+   to existing clients, and restricting rules never grant, so writing a
+   restriction can never start sales.
 2. Every active rule on the location's client, organization and location applies,
    and a SKU must pass all of them. Rules only remove SKUs, so a lower tier or a
    customer can never widen what IRC allowed, and rule order does not matter.
 3. Options and values are derived from the SKUs that survive, so the
    configurator never offers a value that leads to no SKU. An option with only
    one value left comes back as `locked`, with that value as `defaultValueId`.
+
+Databases seeded before this change may have a client whose only internal
+client-level rule for a product is an `allowOnly` or `exclude`. That rule no
+longer grants, so add an `allowAll` grant for the client, or the product stops
+being sold there. A fresh `pnpm run seed` already includes the grants.
 
 Only one active rule may exist per tenant, product, source and mode. This is
 enforced by a unique database column, not just a hook.

@@ -5,6 +5,7 @@ import type { AvailabilityRule, Product } from "@/payload-types";
 import {
 	applicableRules,
 	type CatalogProduct,
+	isGrant,
 	type Resolution,
 	type Rule,
 	resolveAvailability,
@@ -265,11 +266,7 @@ export async function getLocationProducts(
 		rules.filter((rule) => rule.mode === "block").map((rule) => rule.productId),
 	);
 	const entitled = [
-		...new Set(
-			rules
-				.filter((rule) => rule.level === "client" && rule.source === "internal")
-				.map((rule) => rule.productId),
-		),
+		...new Set(rules.filter(isGrant).map((rule) => rule.productId)),
 	].filter((productId) => !blocked.has(productId));
 	if (entitled.length === 0) return { tenant, products: [] };
 

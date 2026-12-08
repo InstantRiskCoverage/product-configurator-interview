@@ -184,7 +184,7 @@ export const tenantRead =
 
 /**
  * Products the customer's client is entitled to: those with an active internal
- * client-level grant and no active internal client-level block. A client block
+ * client-level grant (`allowAll`) and no active internal client-level block. A client block
  * stops the product at every location, so it wins over the grant, as it does
  * in the resolver. Cached on the request.
  */
@@ -204,6 +204,7 @@ export async function getEntitledProducts(
 					{ client: { equals: clientId } },
 					{ source: { equals: "internal" } },
 					{ status: { equals: "active" } },
+					{ mode: { in: ["allowAll", "block"] } },
 				],
 			},
 			pagination: false,
@@ -217,7 +218,7 @@ export async function getEntitledProducts(
 		products = [
 			...new Set(
 				docs
-					.filter((doc) => doc.mode !== "block" && !blocked.has(doc.product))
+					.filter((doc) => doc.mode === "allowAll" && !blocked.has(doc.product))
 					.map((doc) => doc.product as number),
 			),
 		];

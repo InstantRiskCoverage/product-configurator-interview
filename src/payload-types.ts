@@ -283,7 +283,7 @@ export interface AvailabilityRule {
   source: 'internal' | 'customer';
   status: 'draft' | 'active' | 'archived';
   /**
-   * An internal client-level rule (any mode but Block) is what makes a product available to a client at all.
+   * An internal client-level Grant is what makes a product available to a client at all. The other modes only narrow it.
    */
   mode: 'allowAll' | 'allowOnly' | 'exclude' | 'block';
   /**

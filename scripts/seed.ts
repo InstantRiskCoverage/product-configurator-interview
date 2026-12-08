@@ -395,7 +395,14 @@ async function seed(): Promise<void> {
 			reason: "Outlet carries Flat style only.",
 		},
 		{
-			// Entitlement: Harbour St may sell black Moose T-Shirts only
+			// Entitlement: Harbour St may sell the Moose T-Shirt...
+			client: id(clientIdByHandle, "harbor"),
+			source: "internal",
+			mode: "allowAll",
+			reason: "Contracted for the Moose T-Shirt.",
+		},
+		{
+			// ...in black only
 			client: id(clientIdByHandle, "harbor"),
 			source: "internal",
 			mode: "allowOnly",

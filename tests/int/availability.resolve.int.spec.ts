@@ -99,6 +99,20 @@ describe("resolveAvailability", () => {
 		]);
 	});
 
+	it("a restricting client rule is not an entitlement", () => {
+		// Staff narrowing a client that is not contracted yet must not start
+		// sales of everything the restriction leaves
+		for (const mode of ["allowOnly", "exclude"] as const) {
+			const result = resolveAvailability(tenant, product, [
+				rule({ mode, optionValueIds: [COLOUR.BLACK] }),
+			]);
+			expect(result.available).toBe(false);
+			expect(result.productExclusions.map((e) => e.code)).toEqual([
+				"NOT_ENTITLED",
+			]);
+		}
+	});
+
 	it("does not treat a customer client rule as entitlement", () => {
 		const result = resolveAvailability(tenant, product, [
 			rule({ source: "customer" }),
@@ -131,6 +145,7 @@ describe("resolveAvailability", () => {
 
 	it("allowOnly with values for two options requires both", () => {
 		const result = resolveAvailability(tenant, product, [
+			entitlement,
 			rule({ mode: "allowOnly", optionValueIds: [SIZE.M, COLOUR.RED] }),
 		]);
 		expect(result.skus.map((s) => s.id)).toEqual([skuId(SIZE.M, COLOUR.RED)]);
@@ -288,10 +303,12 @@ describe("resolveAvailability", () => {
 	it("an allowOnly rule whose selections no longer resolve allows nothing", () => {
 		// e.g. the allowed value was deleted and the relationship was cleared
 		const emptied = resolveAvailability(tenant, product, [
+			entitlement,
 			rule({ mode: "allowOnly" }),
 		]);
 		expect(emptied.skus).toEqual([]);
 		const unknown = resolveAvailability(tenant, product, [
+			entitlement,
 			rule({ mode: "allowOnly", optionValueIds: [999] }),
 		]);
 		expect(unknown.skus).toEqual([]);
@@ -310,6 +327,7 @@ describe("resolveAvailability", () => {
 			],
 		};
 		const result = resolveAvailability(tenant, malformed, [
+			entitlement,
 			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK] }),
 		]);
 		const ids = result.skus.map((s) => s.id);
@@ -328,6 +346,7 @@ describe("resolveAvailability", () => {
 		// "Black and Small" where Small was moved to another product must not
 		// quietly become "Black, any size"
 		const result = resolveAvailability(tenant, product, [
+			entitlement,
 			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK, 999] }),
 		]);
 		expect(result.skus).toEqual([]);

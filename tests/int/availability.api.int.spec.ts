@@ -213,6 +213,7 @@ describe("availability rules + configurator API", () => {
 				})
 			).id;
 		f.entitlementA = await rule({ client: f.clientA, mode: "allowAll" });
+		await rule({ client: f.clientB, mode: "allowAll" });
 		await rule({
 			client: f.clientB,
 			mode: "allowOnly",
@@ -762,16 +763,62 @@ describe("availability rules + configurator API", () => {
 					status: "draft",
 				},
 			});
-			await payload.create({
+			const customerExclude = await payload.create({
 				collection: "availabilityRules",
 				data: {
 					client: f.clientA,
 					product: f.product,
 					source: "customer",
-					mode: "allowAll",
+					mode: "exclude",
+					optionValues: [f.colour.RED],
 					status: "active",
 				},
 			});
+			await payload.delete({
+				collection: "availabilityRules",
+				id: customerExclude.id,
+			});
+		});
+
+		it("only lets internal client-level rules use allowAll, the grant", async () => {
+			const attempt = (data: Record<string, unknown>) =>
+				payload.create({
+					collection: "availabilityRules",
+					data: {
+						product: f.product,
+						source: "internal",
+						mode: "allowAll",
+						status: "active",
+						...data,
+					} as never,
+				});
+			const refused = {
+				status: 400,
+				message: expect.stringMatching(/only internal client-level/),
+			};
+			await expect(attempt({ organization: f.orgAEast })).rejects.toMatchObject(
+				refused,
+			);
+			await expect(attempt({ location: f.locA1 })).rejects.toMatchObject(
+				refused,
+			);
+			await expect(
+				attempt({ client: f.clientA, source: "customer" }),
+			).rejects.toMatchObject(refused);
+
+			// A customer cannot grant either, even on their own client
+			await expect(
+				payload.create({
+					collection: "availabilityRules",
+					data: {
+						location: f.locA2,
+						product: f.product,
+						mode: "allowAll",
+						status: "active",
+					} as never,
+					...asCustomer(f.customerEast),
+				}),
+			).rejects.toMatchObject(refused);
 		});
 
 		it("the database rejects concurrent duplicates", async () => {
@@ -782,12 +829,16 @@ describe("availability rules + configurator API", () => {
 						location: f.locA1,
 						product: f.product,
 						source: "internal",
-						mode: "allowAll",
+						mode: "block",
 						status: "active",
 					},
 				});
 			const results = await Promise.allSettled([make(), make(), make()]);
-			expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+			const created = results.flatMap((r) =>
+				r.status === "fulfilled" ? [r.value.id] : [],
+			);
+			expect(created).toHaveLength(1);
+			await payload.delete({ collection: "availabilityRules", id: created[0] });
 		});
 
 		it("reports a duplicate that slips past the check as 409 over REST", async () => {
@@ -798,15 +849,19 @@ describe("availability rules + configurator API", () => {
 						organization: f.orgAEast,
 						product: f.product,
 						source: "internal",
-						mode: "allowAll",
+						mode: "block",
 						status: "active",
 					},
 				});
-			const statuses = (await Promise.all([create(), create(), create()])).map(
-				(r) => r.status,
-			);
+			const responses = await Promise.all([create(), create(), create()]);
+			const statuses = responses.map((r) => r.status);
 			expect(statuses.filter((s) => s === 201)).toHaveLength(1);
 			expect(statuses.filter((s) => s !== 201)).toEqual([409, 409]);
+			const winner = responses.find((r) => r.status === 201);
+			await payload.delete({
+				collection: "availabilityRules",
+				id: winner?.body.doc.id,
+			});
 		});
 
 		it("recognises the database's unique-key error", () => {
@@ -851,7 +906,7 @@ describe("availability rules + configurator API", () => {
 			await expect(
 				payload.create({
 					collection: "availabilityRules",
-					data: { ...base, organization: f.orgAEast, mode: "allowAll" },
+					data: { ...base, organization: f.orgAEast, mode: "block" },
 				}),
 			).rejects.toMatchObject({
 				status: 400,
@@ -966,6 +1021,16 @@ describe("availability rules + configurator API", () => {
 			c.skuBlack = await sku(c.black);
 			c.skuRed = await sku(c.red);
 			c.skuBlue = await sku(c.blue);
+			await create({
+				collection: "availabilityRules",
+				data: {
+					client: client.id,
+					product: c.cap,
+					source: "internal",
+					mode: "allowAll",
+					status: "active",
+				},
+			});
 			c.allowBlack = (
 				await create({
 					collection: "availabilityRules",

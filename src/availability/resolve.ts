@@ -4,8 +4,10 @@
  *
  * Model:
  * 1. A product is only sold under a client that has an active *internal*
- *    client-level rule for it (opt-in entitlement), and only while the client,
- *    organization, location and product are all active.
+ *    client-level `allowAll` rule for it (the grant, an opt-in entitlement),
+ *    and only while the client, organization, location and product are all
+ *    active. Restricting rules never grant, so writing a restriction can
+ *    never start sales.
  * 2. Every active rule on the location's client, organization and location
  *    (internal and customer) applies, and a SKU must pass all of them. Rules
  *    can only remove SKUs, so evaluation order does not matter and nothing
@@ -130,6 +132,18 @@ export interface Resolution {
 }
 
 const LEVELS: ScopeLevel[] = ["client", "organization", "location"];
+
+/**
+ * The grant that entitles a client to a product: an internal, client-level
+ * `allowAll` rule. Shared by the resolver, the product list and catalog read
+ * access, so all three agree on what "entitled" means.
+ */
+export const isGrant = (
+	rule: Pick<Rule, "level" | "source" | "mode">,
+): boolean =>
+	rule.level === "client" &&
+	rule.source === "internal" &&
+	rule.mode === "allowAll";
 
 /** Rules that apply to this tenant chain and product. */
 export const applicableRules = <R extends Rule>(
@@ -262,14 +276,7 @@ function productLevelExclusions(
 		});
 	}
 
-	// A block is not a grant: same definition as catalog read access
-	const entitled = rules.some(
-		(rule) =>
-			rule.level === "client" &&
-			rule.source === "internal" &&
-			rule.mode !== "block",
-	);
-	if (!entitled) {
+	if (!rules.some(isGrant)) {
 		exclusions.push({
 			code: "NOT_ENTITLED",
 			level: "client",
