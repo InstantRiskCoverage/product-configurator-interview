@@ -8,6 +8,7 @@ import { getPayload, type Payload, ValidationError } from "payload";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadTenant } from "@/availability/service";
 import { isDuplicateRuleError } from "@/collections/AvailabilityRules";
+import { isDuplicateGrantError } from "@/collections/CatalogGrants";
 import { backfillSkuLabels } from "@/collections/skuLabels";
 import config from "@/payload.config";
 import type { User } from "@/payload-types";
@@ -63,7 +64,7 @@ const f = {} as {
 	size: { S: number; M: number };
 	colour: { BLACK: number; RED: number };
 	sku: Record<string, number>;
-	entitlementA: number;
+	clientRuleA: number;
 	westExclude: number;
 	internal: { user: User; key: string };
 	customerEast: { user: User; key: string };
@@ -212,8 +213,19 @@ describe("availability rules + configurator API", () => {
 					} as never,
 				})
 			).id;
-		f.entitlementA = await rule({ client: f.clientA, mode: "allowAll" });
-		await rule({ client: f.clientB, mode: "allowAll" });
+		for (const client of [f.clientA, f.clientB]) {
+			await create({
+				collection: "catalogGrants",
+				data: { client, product: f.product, status: "active" },
+			});
+		}
+		// Inert (draft), so it changes no results; used to check customers
+		// cannot touch another client's internal rules
+		f.clientRuleA = await rule({
+			client: f.clientA,
+			mode: "block",
+			status: "draft",
+		});
 		await rule({
 			client: f.clientB,
 			mode: "allowOnly",
@@ -224,6 +236,134 @@ describe("availability rules + configurator API", () => {
 			mode: "exclude",
 			optionValues: [f.size.S],
 			reason: "Secret underwriting note",
+		});
+	});
+
+	describe("explicit grants", () => {
+		it("publishes prepared rules only after activation, and rechecks the grant at bind time", async () => {
+			const path = `/v1/locations/${f.locA2}/products/mug`;
+			const list = `/v1/locations/${f.locA2}/products`;
+			const rule = await payload.create({
+				collection: "availabilityRules",
+				data: {
+					client: f.clientA,
+					product: f.other,
+					source: "internal",
+					status: "active",
+					mode: "allowOnly",
+					optionValues: [f.otherValue],
+				},
+			});
+			expect((await api("GET", path)).status).toBe(404);
+			const draft = await api("POST", "/catalogGrants", {
+				apiKey: f.internal.key,
+				body: { client: f.clientA, product: f.other },
+			});
+			expect(draft.status).toBe(201);
+			expect(draft.body.doc.status).toBe("draft");
+			const grant = draft.body.doc.id;
+			const updateStatus = (status: "active" | "archived") =>
+				payload.update({
+					collection: "catalogGrants",
+					id: grant,
+					data: { status },
+				});
+			const listed = async () =>
+				(await api("GET", list)).body.products.map(
+					(product: { handle: string }) => product.handle,
+				);
+			expect(await listed()).not.toContain("mug");
+			await updateStatus("active");
+			expect(await listed()).toContain("mug");
+			const quote = await api("GET", path);
+			expect(quote.status).toBe(200);
+			expect(quote.body.skus).toHaveLength(1);
+			const body = {
+				skuId: quote.body.skus[0].id,
+				availabilityVersion: quote.body.availabilityVersion,
+			};
+			await updateStatus("archived");
+			expect((await api("POST", `${path}/validate`, { body })).status).toBe(
+				404,
+			);
+			expect(await listed()).not.toContain("mug");
+			await updateStatus("active");
+			expect(
+				(await api("POST", `${path}/validate`, { body })).body,
+			).toMatchObject({ valid: true, availabilityChanged: true });
+			await payload.delete({ collection: "catalogGrants", id: grant });
+			await payload.delete({ collection: "availabilityRules", id: rule.id });
+		});
+
+		it("keeps one grant per client and product and reserves grants for staff", async () => {
+			const data = {
+				client: f.clientA,
+				product: f.product,
+				status: "active" as const,
+			};
+			await expect(
+				payload.create({ collection: "catalogGrants", data }),
+			).rejects.toMatchObject({
+				status: 409,
+				message: expect.stringMatching(/already has a catalog grant/),
+			});
+			const duplicate = await api("POST", "/catalogGrants", {
+				apiKey: f.internal.key,
+				body: data,
+			});
+			expect(duplicate.status).toBe(409);
+
+			// Moving another grant onto the same client and product clashes too
+			const other = await payload.create({
+				collection: "catalogGrants",
+				data: { client: f.clientA, product: f.other, status: "draft" },
+			});
+			await expect(
+				payload.update({
+					collection: "catalogGrants",
+					id: other.id,
+					data: { product: f.product },
+				}),
+			).rejects.toMatchObject({ status: 409 });
+			await payload.delete({ collection: "catalogGrants", id: other.id });
+
+			const denied = await api("POST", "/catalogGrants", {
+				apiKey: f.customerEast.key,
+				body: { ...data, product: f.other },
+			});
+			expect(denied.status).toBe(403);
+			expect(
+				(await api("GET", "/catalogGrants", { apiKey: f.customerEast.key }))
+					.status,
+			).toBe(403);
+		});
+
+		it("reports a duplicate grant that slips past the check as 409 over REST", async () => {
+			const create = () =>
+				api("POST", "/catalogGrants", {
+					apiKey: f.internal.key,
+					body: { client: f.clientB, product: f.other, status: "draft" },
+				});
+			const responses = await Promise.all([create(), create(), create()]);
+			const statuses = responses.map((r) => r.status);
+			expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+			expect(statuses.filter((s) => s !== 201)).toEqual([409, 409]);
+			const winner = responses.find((r) => r.status === 201);
+			await payload.delete({
+				collection: "catalogGrants",
+				id: winner?.body.doc.id,
+			});
+
+			const dbError = new ValidationError({
+				collection: "catalogGrants",
+				errors: [{ message: "Value must be unique", path: "client_id" }],
+			});
+			expect(isDuplicateGrantError(dbError)).toBe(true);
+			const relationError = new ValidationError({
+				collection: "catalogGrants",
+				errors: [{ message: "Invalid relationship", path: "client" }],
+			});
+			expect(isDuplicateGrantError(relationError)).toBe(false);
 		});
 	});
 
@@ -510,14 +650,14 @@ describe("availability rules + configurator API", () => {
 				payload.update({
 					collection: "availabilityRules",
 					id: f.westExclude,
-					data: { mode: "allowAll" },
+					data: { mode: "block" },
 					...asCustomer(f.customerEast),
 				}),
 			).rejects.toSatisfy(deniedOrHidden);
 			await expect(
 				payload.delete({
 					collection: "availabilityRules",
-					id: f.entitlementA,
+					id: f.clientRuleA,
 					...asCustomer(f.customerB1),
 				}),
 			).rejects.toSatisfy(deniedOrHidden);
@@ -723,34 +863,40 @@ describe("availability rules + configurator API", () => {
 			expect(await backfillSkuLabels(payload)).toBe(0);
 		});
 		it("allows one active rule per tenant, product, source and mode", async () => {
-			const duplicate = () =>
+			const excludeRed = () =>
 				payload.create({
 					collection: "availabilityRules",
 					data: {
 						client: f.clientA,
 						product: f.product,
 						source: "internal",
-						mode: "allowAll",
+						mode: "exclude",
+						optionValues: [f.colour.RED],
 						status: "active",
 					},
 				});
-			await expect(duplicate()).rejects.toMatchObject({ status: 409 });
+			const exclude = await excludeRed();
+			await expect(excludeRed()).rejects.toMatchObject({ status: 409 });
 
 			// A different mode from the same author is fine: rules combine
-			const exclude = await payload.create({
+			const allowOnly = await payload.create({
 				collection: "availabilityRules",
 				data: {
 					client: f.clientA,
 					product: f.product,
 					source: "internal",
-					mode: "exclude",
-					optionValues: [f.colour.RED],
+					mode: "allowOnly",
+					optionValues: [f.size.M],
 					status: "active",
 				},
 			});
 			const res = await api("GET", `/v1/locations/${f.locA2}/products/tee`);
-			expect(res.body.skus).toHaveLength(2); // both sizes, black only
+			expect(res.body.skus).toHaveLength(1); // Medium, black only
 			await payload.delete({ collection: "availabilityRules", id: exclude.id });
+			await payload.delete({
+				collection: "availabilityRules",
+				id: allowOnly.id,
+			});
 
 			// A draft does not count, and neither does the other source
 			await payload.create({
@@ -780,45 +926,19 @@ describe("availability rules + configurator API", () => {
 			});
 		});
 
-		it("only lets internal client-level rules use allowAll, the grant", async () => {
-			const attempt = (data: Record<string, unknown>) =>
+		it("has no allowAll mode: rules only narrow, grants allow", async () => {
+			await expect(
 				payload.create({
 					collection: "availabilityRules",
 					data: {
+						client: f.clientA,
 						product: f.product,
 						source: "internal",
 						mode: "allowAll",
 						status: "active",
-						...data,
 					} as never,
-				});
-			const refused = {
-				status: 400,
-				message: expect.stringMatching(/only internal client-level/),
-			};
-			await expect(attempt({ organization: f.orgAEast })).rejects.toMatchObject(
-				refused,
-			);
-			await expect(attempt({ location: f.locA1 })).rejects.toMatchObject(
-				refused,
-			);
-			await expect(
-				attempt({ client: f.clientA, source: "customer" }),
-			).rejects.toMatchObject(refused);
-
-			// A customer cannot grant either, even on their own client
-			await expect(
-				payload.create({
-					collection: "availabilityRules",
-					data: {
-						location: f.locA2,
-						product: f.product,
-						mode: "allowAll",
-						status: "active",
-					} as never,
-					...asCustomer(f.customerEast),
 				}),
-			).rejects.toMatchObject(refused);
+			).rejects.toMatchObject({ status: 400 });
 		});
 
 		it("the database rejects concurrent duplicates", async () => {
@@ -931,6 +1051,7 @@ describe("availability rules + configurator API", () => {
 			skuRed: number;
 			skuBlue: number;
 			allowBlack: number;
+			grant: number;
 		};
 
 		beforeAll(async () => {
@@ -1021,16 +1142,12 @@ describe("availability rules + configurator API", () => {
 			c.skuBlack = await sku(c.black);
 			c.skuRed = await sku(c.red);
 			c.skuBlue = await sku(c.blue);
-			await create({
-				collection: "availabilityRules",
-				data: {
-					client: client.id,
-					product: c.cap,
-					source: "internal",
-					mode: "allowAll",
-					status: "active",
-				},
-			});
+			c.grant = (
+				await create({
+					collection: "catalogGrants",
+					data: { client: client.id, product: c.cap, status: "active" },
+				})
+			).id;
 			c.allowBlack = (
 				await create({
 					collection: "availabilityRules",
@@ -1092,6 +1209,16 @@ describe("availability rules + configurator API", () => {
 			});
 			await expect(
 				payload.delete({ collection: "skus", id: c.skuBlack }),
+			).rejects.toMatchObject({
+				status: 409,
+				message: expect.stringMatching(/rule/),
+			});
+			await expect(
+				payload.update({
+					collection: "skus",
+					id: c.skuBlack,
+					data: { product: f.other, productOptionValues: [f.otherValue] },
+				}),
 			).rejects.toMatchObject({
 				status: 409,
 				message: expect.stringMatching(/rule/),
@@ -1320,7 +1447,17 @@ describe("availability rules + configurator API", () => {
 			).toEqual(["cap", "mug", "tee"]);
 		});
 
-		it("keeps rule labels current when a tenant or product is renamed", async () => {
+		it("keeps rule and grant labels current when a tenant or product is renamed", async () => {
+			const grantLabel = async () =>
+				(
+					await payload.findByID({
+						collection: "catalogGrants",
+						id: c.grant,
+						depth: 0,
+					})
+				).label;
+			// An earlier test may already have renamed the cap
+			expect(await grantLabel()).toMatch(/^client-c → Cap/);
 			const label = async () =>
 				(
 					await payload.findByID({
@@ -1344,12 +1481,18 @@ describe("availability rules + configurator API", () => {
 				"Client C Renamed → Cap Renamed (internal, allowOnly)",
 			);
 			expect(before).not.toBe(await label());
-			// The rename does not add rule history
+			expect(await grantLabel()).toBe("Client C Renamed → Cap Renamed");
+			// The rename does not add rule or grant history
 			const history = await payload.findVersions({
 				collection: "availabilityRules",
 				where: { parent: { equals: c.allowBlack } },
 			});
 			expect(history.totalDocs).toBe(1);
+			const grantHistory = await payload.findVersions({
+				collection: "catalogGrants",
+				where: { parent: { equals: c.grant } },
+			});
+			expect(grantHistory.totalDocs).toBe(1);
 		});
 	});
 
@@ -1398,14 +1541,8 @@ describe("availability rules + configurator API", () => {
 			).id;
 			d.entitlement = (
 				await create({
-					collection: "availabilityRules",
-					data: {
-						client: d.client,
-						product: f.product,
-						source: "internal",
-						status: "active",
-						mode: "allowAll",
-					},
+					collection: "catalogGrants",
+					data: { client: d.client, product: f.product, status: "active" },
 				})
 			).id;
 			const doc = await create({
@@ -1503,7 +1640,7 @@ describe("availability rules + configurator API", () => {
 
 			// Revoking the entitlement hides them too
 			await payload.update({
-				collection: "availabilityRules",
+				collection: "catalogGrants",
 				id: d.entitlement,
 				data: { status: "archived" },
 			});
@@ -1568,14 +1705,14 @@ describe("availability rules + configurator API", () => {
 					attributes: {},
 				},
 			});
-			const grant = await create({
+			const clientRule = await create({
 				collection: "availabilityRules",
 				data: {
 					client: client.id,
 					product: scarf.id,
 					source: "internal",
 					status: "active",
-					mode: "allowAll",
+					mode: "block",
 				},
 			});
 			// Archived rules count too: deleting would leave them without a tenant
@@ -1629,7 +1766,10 @@ describe("availability rules + configurator API", () => {
 			});
 			await payload.delete({ collection: "locations", id: location.id });
 			await payload.delete({ collection: "organizations", id: org.id });
-			await payload.delete({ collection: "availabilityRules", id: grant.id });
+			await payload.delete({
+				collection: "availabilityRules",
+				id: clientRule.id,
+			});
 			await payload.delete({ collection: "clients", id: client.id });
 			await payload.delete({ collection: "products", id: scarf.id });
 		});

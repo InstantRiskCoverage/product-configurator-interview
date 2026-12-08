@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import type { Payload } from "payload";
 import { relationId, relationIds } from "@/collections/common";
 import type { AvailabilityRule, Product } from "@/payload-types";
+import { type ActiveGrant, loadActiveGrants } from "./grants";
 import {
 	applicableRules,
 	type CatalogProduct,
-	isGrant,
 	type Resolution,
 	type Rule,
 	resolveAvailability,
@@ -198,14 +198,9 @@ export async function loadCatalog(
 	return catalog;
 }
 
-/**
- * A short hash of everything that decides what can be sold: the rules that
- * applied (id and last edit) and the SKUs that came out available, with their
- * option values. Store it with a quote; if it differs at bind time, either a
- * rule or the catalog changed in between (for example a SKU or option value
- * was archived), and the selection should be checked again.
- */
+/** Fingerprint the contract revision, applicable rule revisions and sellable SKU combinations. */
 export function availabilityVersion(
+	grant: ActiveGrant | null,
 	rules: Array<{ id: number; updatedAt: string }>,
 	resolution: Resolution,
 ): string {
@@ -220,8 +215,9 @@ export function availabilityVersion(
 		)
 		.sort()
 		.join(",");
+	const grantKey = grant ? `${grant.id}@${grant.updatedAt}` : "none";
 	return createHash("sha256")
-		.update(`rules:${ruleKey}|skus:${skuKey}`)
+		.update(`grant:${grantKey}|rules:${ruleKey}|skus:${skuKey}`)
 		.digest("hex")
 		.slice(0, 16);
 }
@@ -230,14 +226,16 @@ export function availabilityVersion(
 function resolveWithVersion(
 	tenant: Tenant,
 	product: CatalogProduct,
+	grant: ActiveGrant | null,
 	rules: Array<Rule & { updatedAt: string }>,
 ): LocationProduct {
-	const resolution = resolveAvailability(tenant, product, rules);
+	const resolution = resolveAvailability(tenant, product, grant, rules);
 	return {
 		tenant,
 		product,
 		resolution,
 		availabilityVersion: availabilityVersion(
+			grant,
 			applicableRules(tenant, product.id, rules),
 			resolution,
 		),
@@ -259,15 +257,14 @@ export async function getLocationProducts(
 	const tenant = await loadTenant(payload, locationId);
 	if (!tenant) return null;
 
-	const rules = await loadRules(payload, tenant);
-	// Only products the client is entitled to can be available, and a block
-	// anywhere in the chain makes a product unavailable, so load just the rest.
+	const [grants, rules] = await Promise.all([
+		loadActiveGrants(payload, tenant.client.id),
+		loadRules(payload, tenant),
+	]);
 	const blocked = new Set(
 		rules.filter((rule) => rule.mode === "block").map((rule) => rule.productId),
 	);
-	const entitled = [
-		...new Set(rules.filter(isGrant).map((rule) => rule.productId)),
-	].filter((productId) => !blocked.has(productId));
+	const entitled = [...grants.keys()].filter((id) => !blocked.has(id));
 	if (entitled.length === 0) return { tenant, products: [] };
 
 	const { docs: productDocs } = await payload.find({
@@ -282,7 +279,12 @@ export async function getLocationProducts(
 	const products = productDocs.flatMap((doc) => {
 		const product = catalog.get(doc.id);
 		if (!product) return [];
-		const resolved = resolveWithVersion(tenant, product, rules);
+		const resolved = resolveWithVersion(
+			tenant,
+			product,
+			grants.get(product.id) ?? null,
+			rules,
+		);
 		return resolved.resolution.available ? [resolved] : [];
 	});
 	return { tenant, products };
@@ -306,12 +308,18 @@ export async function getLocationProduct(
 	const productDoc = productResult.docs[0];
 	if (!tenant || !productDoc) return null;
 
-	const [rules, catalog] = await Promise.all([
+	const [grants, rules, catalog] = await Promise.all([
+		loadActiveGrants(payload, tenant.client.id, productDoc.id),
 		loadRules(payload, tenant, productDoc.id),
 		loadCatalog(payload, [productDoc]),
 	]);
 	const product = catalog.get(productDoc.id);
 	if (!product) return null;
 
-	return resolveWithVersion(tenant, product, rules);
+	return resolveWithVersion(
+		tenant,
+		product,
+		grants.get(product.id) ?? null,
+		rules,
+	);
 }

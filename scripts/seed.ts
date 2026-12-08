@@ -371,6 +371,18 @@ async function seed(): Promise<void> {
 	const moose = id(productIdByHandle, "moose-tshirt");
 	const value = (handle: string) => id(productOptionValueIdByHandle, handle);
 
+	for (const client of ["maple-birch", "harbor"]) {
+		await payload.create({
+			collection: "catalogGrants",
+			data: {
+				client: id(clientIdByHandle, client),
+				product: moose,
+				status: "active",
+			},
+		});
+	}
+	summary.catalogGrants = 2;
+
 	type SeedRule = Pick<AvailabilityRule, "source" | "mode" | "reason"> &
 		Partial<
 			Pick<
@@ -380,13 +392,6 @@ async function seed(): Promise<void> {
 		>;
 	const rulesData: SeedRule[] = [
 		{
-			// Entitlement: Maple & Birch may sell the full Moose T-Shirt range
-			client: id(clientIdByHandle, "maple-birch"),
-			source: "internal",
-			mode: "allowAll",
-			reason: "Contracted for the full Moose T-Shirt range.",
-		},
-		{
 			// The outlet store only stocks the flat style
 			location: id(locationIdByTitle, "Maple & Birch - Outlet Store 1"),
 			source: "customer",
@@ -395,14 +400,7 @@ async function seed(): Promise<void> {
 			reason: "Outlet carries Flat style only.",
 		},
 		{
-			// Entitlement: Harbour St may sell the Moose T-Shirt...
-			client: id(clientIdByHandle, "harbor"),
-			source: "internal",
-			mode: "allowAll",
-			reason: "Contracted for the Moose T-Shirt.",
-		},
-		{
-			// ...in black only
+			// Contract restriction: Harbour St may sell black Moose T-Shirts only
 			client: id(clientIdByHandle, "harbor"),
 			source: "internal",
 			mode: "allowOnly",

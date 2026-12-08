@@ -2,6 +2,7 @@ import type { CollectionConfig } from "payload";
 import { catalogRead, internalOnly } from "@/access/tenancy";
 import { refuseDeleteWhileReferenced } from "./catalogGuards";
 import { generalStatusField, handleField, titleField } from "./common";
+import { refreshGrantLabelsOnRename } from "./grantLabels";
 import { refreshRuleLabelsOnRename } from "./ruleLabels";
 import { refreshSkuLabels } from "./skuLabels";
 
@@ -19,8 +20,9 @@ export const Products: CollectionConfig = {
 	hooks: {
 		beforeDelete: [refuseDeleteWhileReferenced("products", "product")],
 		afterChange: [
-			// Rule labels include the product title
+			// Rule and grant labels include the product title
 			refreshRuleLabelsOnRename("product"),
+			refreshGrantLabelsOnRename("product"),
 			// SKU labels include the product title
 			async ({ doc, previousDoc, operation, req }) => {
 				if (operation === "update" && previousDoc?.title !== doc.title) {

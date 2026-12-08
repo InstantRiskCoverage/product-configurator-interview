@@ -1,4 +1,5 @@
 import type { Access, PayloadRequest, TypedUser, Where } from "payload";
+import { loadActiveGrants } from "@/availability/grants";
 import {
 	readScope,
 	SCOPE_COLLECTION,
@@ -184,7 +185,7 @@ export const tenantRead =
 
 /**
  * Products the customer's client is entitled to: those with an active internal
- * client-level grant (`allowAll`) and no active internal client-level block. A client block
+ * client-level grant and no active internal client-level block. A client block
  * stops the product at every location, so it wins over the grant, as it does
  * in the resolver. Cached on the request.
  */
@@ -197,31 +198,26 @@ export async function getEntitledProducts(
 	const clientId = tenancy?.readable.clients[0];
 	let products: number[] = [];
 	if (clientId !== undefined) {
-		const { docs } = await req.payload.find({
-			collection: "availabilityRules",
-			where: {
-				and: [
-					{ client: { equals: clientId } },
-					{ source: { equals: "internal" } },
-					{ status: { equals: "active" } },
-					{ mode: { in: ["allowAll", "block"] } },
-				],
-			},
-			pagination: false,
-			depth: 0,
-			select: { product: true, mode: true },
-			req,
-		});
-		const blocked = new Set(
-			docs.filter((doc) => doc.mode === "block").map((doc) => doc.product),
-		);
-		products = [
-			...new Set(
-				docs
-					.filter((doc) => doc.mode === "allowAll" && !blocked.has(doc.product))
-					.map((doc) => doc.product as number),
-			),
-		];
+		const [grants, blocks] = await Promise.all([
+			loadActiveGrants(req.payload, clientId, undefined, req),
+			req.payload.find({
+				collection: "availabilityRules",
+				where: {
+					and: [
+						{ client: { equals: clientId } },
+						{ source: { equals: "internal" } },
+						{ status: { equals: "active" } },
+						{ mode: { equals: "block" } },
+					],
+				},
+				pagination: false,
+				depth: 0,
+				select: { product: true },
+				req,
+			}),
+		]);
+		const blocked = new Set(blocks.docs.map((rule) => rule.product));
+		products = [...grants.keys()].filter((id) => !blocked.has(id));
 	}
 	req.context.entitledProducts = products;
 	return products;

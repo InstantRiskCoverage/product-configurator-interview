@@ -1,4 +1,4 @@
-# Availability rules: architecture and trade-offs
+# Catalog grants and availability rules: architecture and trade-offs
 
 How clients, organizations and locations are connected to the product catalog,
 and why it is built this way. The README has the short version and the API.
@@ -12,6 +12,11 @@ underwriting, regulation) and the client's own staff (store preferences).
 An end user configuring a product at a location needs the options and values
 that lead to a SKU that can actually be sold there, and nothing else.
 
+Two separate questions decide that. A contract answers whether a client may
+sell a product at all. Availability rules describe which variants remain
+sellable at each location. The two have different owners and lifetimes, so
+they are separate records: a **catalog grant** and an **availability rule**.
+
 ## The model
 
 ```mermaid
@@ -24,12 +29,23 @@ erDiagram
     PRODUCTS ||--o{ SKUS : "has many"
     SKUS }o--o{ PRODUCT_OPTION_VALUES : "composed of"
 
+    CLIENTS ||--o{ CATALOG_GRANTS : "holds"
+    PRODUCTS ||--o{ CATALOG_GRANTS : "covered by"
+
     CLIENTS |o--o{ AVAILABILITY_RULES : "client FK (nullable)"
     ORGANIZATIONS |o--o{ AVAILABILITY_RULES : "organization FK (nullable)"
     LOCATIONS |o--o{ AVAILABILITY_RULES : "location FK (nullable)"
     PRODUCTS ||--o{ AVAILABILITY_RULES : "product FK"
     AVAILABILITY_RULES }o--o{ PRODUCT_OPTION_VALUES : "optionValues"
     AVAILABILITY_RULES }o--o{ SKUS : "skus"
+
+    CATALOG_GRANTS {
+        int id PK
+        string label "Auto-generated display label"
+        int client_id FK "Unique together with product_id"
+        int product_id FK "Unique together with client_id"
+        string status "draft | active | archived"
+    }
 
     AVAILABILITY_RULES {
         int id PK
@@ -39,22 +55,36 @@ erDiagram
         int location_id FK "Exactly one of client/org/location"
         int product_id FK
         string source "internal | customer"
-        string mode "allowAll | allowOnly | exclude | block"
+        string mode "allowOnly | exclude | block"
         string status "draft | active | archived"
         string uniqueKey UK "Non-null when active: scope|product|source|mode"
-        string reason "Internal explain notes"
+        string reason "Why the rule exists (explain mode)"
     }
 ```
 
+A grant says "this client may sell this product". There is one per client and
+product, managed by IRC staff, and it starts as a draft. Publishing a contract
+is three steps:
+
+1. Staff create the grant for the client and product. It starts as a draft.
+2. Staff add any contract restrictions as internal rules, such as an allowed
+   colour. Rules can exist before the grant is active, and do nothing until it is.
+3. Staff activate the grant. Each location can now sell the SKUs that satisfy
+   all applicable rules. Archiving the grant removes the product at every
+   location and keeps the rules for a possible renewal.
+
 A rule says "for this tenant and this product, narrow the sellable SKUs like
-this". Four modes cover what is needed:
+this". Three modes cover what is needed:
 
 | Mode        | Meaning                                                                                  |
 | ----------- | ---------------------------------------------------------------------------------------- |
-| `allowAll`  | The grant: entitles the client to the product. Only internal client-level rules may use it. |
 | `allowOnly` | For each option it lists values for, the SKU's value must be one of them. If it lists SKUs, the SKU must be one of them. |
 | `exclude`   | SKUs using any listed value, and listed SKUs, are removed.                               |
 | `block`     | The product is not available at this tenant or below.                                    |
+
+There is no "allow all" mode. Rules only narrow and the grant is what allows,
+so a rule that removes nothing would be a row that does nothing; to lift a
+restriction, archive or delete the rule.
 
 ## How availability is resolved
 
@@ -67,18 +97,18 @@ flowchart LR
     end
 
     subgraph Surface["Payload Access Control & /api/v1 Endpoints"]
-        COLL["/api/availabilityRules + Admin UI (row-level RBAC)"]
+        COLL["/api/catalogGrants & /api/availabilityRules + Admin UI (row-level RBAC)"]
         READ["GET /api/v1/locations/:id/products & /:handle"]
         VAL["POST /api/v1/locations/:id/products/:handle/validate"]
     end
 
     subgraph Engine["Pure Resolution Pipeline (src/availability)"]
         SVC["service.ts (unbounded batched loads, availabilityVersion)"]
-        RES["resolve.ts (opt-in -> status -> intersection -> SKU-derived options)"]
+        RES["resolve.ts (grant -> status -> intersection -> SKU-derived options)"]
     end
 
     subgraph Store["SQLite / PostgreSQL"]
-        DB["Tenants + Catalog + AvailabilityRules (uniqueKey + versions)"]
+        DB["Tenants + Catalog + CatalogGrants + AvailabilityRules (unique keys + versions)"]
     end
 
     STAFF --> COLL
@@ -95,15 +125,17 @@ flowchart LR
 ```
 
 `src/availability/resolve.ts` is a pure function: tenant chain + product graph
-+ rules in, sellable SKUs and options out. It has no Payload or database
-imports, so it is unit tested directly and could back other callers (quote
-and bind, a GraphQL resolver, a background job) unchanged.
++ grant + rules in, sellable SKUs and options out. It has no Payload or
+database imports, so it is unit tested directly and could back other callers
+(quote and bind, a GraphQL resolver, a background job) unchanged. The service
+loads active grants through one loader (`src/availability/grants.ts`), which
+customer catalog access also uses, so the storefront and access control agree
+on what "entitled" means.
 
 1. **Opt-in entitlement.** A product is available only under a client with an
-   active internal client-level `allowAll` rule (the grant) for it. Adding a
-   product to the catalog never exposes it to existing clients, and an
-   `allowOnly` or `exclude` rule never grants, so writing a restriction for a
-   client that is not yet contracted cannot start sales.
+   active catalog grant for it. Adding a product to the catalog never exposes
+   it to existing clients, and rules never grant, so writing a restriction for
+   a client that is not yet contracted cannot start sales.
 2. **Status.** The client, organization, location and product must be active.
    SKUs that use an inactive option or value drop out.
 3. **Intersection.** A SKU must pass every active rule on the location's client,
@@ -126,24 +158,27 @@ Users have a `role`:
   - Can read: their tenant, its ancestors (read-only) and its descendants,
     and the catalog entries (products, options, values, SKUs) of products
     their client is entitled to. Other products stay hidden, so a customer
-    cannot list what other clients buy. "Entitled" means an active internal
-    client grant and no active internal client block: the block wins, as it
-    does in the resolver.
+    cannot list what other clients buy. "Entitled" means an active catalog
+    grant and no active internal client block: the block wins, as it does in
+    the resolver. So staff can suspend a client's sales with a block while
+    the contract itself stays active.
   - Can manage: `customer` rules on their tenant and its descendants, for
     entitled products only, through the standard `/api/availabilityRules`
-    API. If the entitlement is revoked or the client is blocked, their rules
+    API. If the grant is archived or the client is blocked, their rules
     for that product are hidden from them along with the product.
-  - Cannot see internal rules (their `reason` may hold underwriting notes),
-    change the catalog or tenants, create users, or change their own role or
-    tenant.
-  - Cannot read rule history (`/api/availabilityRules/versions`). Payload
-    checks history access separately from `read`, and old versions include
-    internal rules, so history is staff-only.
+  - Can read the `reason` on customer rules they can see. Cannot see internal
+    rules or their reasons (which may hold underwriting notes) or catalog
+    grants, change the catalog or tenants, create users, or change their own
+    role or tenant.
+  - Cannot read grant or rule history (`/api/catalogGrants/versions`,
+    `/api/availabilityRules/versions`). Payload checks history access
+    separately from `read`, and old rule versions include internal rules, so
+    history is staff-only.
 
 Access is enforced in Payload access functions and hooks on the collections,
 so it holds for the REST API, GraphQL and the admin panel alike. The public
 `/api/v1/...` endpoints read as the system, but only ever return resolved
-availability, never rules.
+availability, never grants or rules.
 
 Users created before roles existed have no role and are treated as internal
 (they were all staff). The `role` field has no database default on purpose: a
@@ -152,6 +187,9 @@ when the column was added.
 
 ## Integrity
 
+- **One grant per client and product.** A compound unique index on
+  `(client, product)` gives staff one contract record to activate, archive and
+  reactivate, rather than several that could disagree.
 - **One active rule per tenant, product, source and mode.** Rules of different
   modes combine cleanly (an `allowOnly` and an `exclude` from the same author
   is fine), but two of the same kind would be confusing to edit. This is a
@@ -161,7 +199,7 @@ when the column was added.
   that error to the same 409.
 - **Selections belong to the product.** Option values and SKUs on a rule must
   be part of the rule's product. `allowOnly` and `exclude` need at least one
-  selection; `allowAll` and `block` clear any.
+  selection; `block` clears any.
 - **SKUs are well formed.** On create, or when its product or values change, a
   SKU must have exactly one value for each active option of its product, and
   every value must belong to that product. The resolver also refuses to sell a
@@ -181,12 +219,12 @@ when the column was added.
   everything. So:
   - an option value used by a SKU or by a non-archived rule cannot be deleted
     or moved to another option (archive it instead), and a SKU used by a
-    non-archived rule cannot be deleted;
+    non-archived rule cannot be deleted or moved to another product;
   - an option that still has values cannot be deleted or moved to another
     product;
   - a product, client, organization or location that anything still points at
-    (options, SKUs, child tenants, rules including archived ones, customer
-    users) cannot be deleted. The database would otherwise refuse with a raw
+    (options, SKUs, child tenants, grants, rules including archived ones,
+    customer users) cannot be deleted. The database would otherwise refuse with a raw
     500, or clear the reference and leave a rule with no tenant. Archive it
     instead;
   - as a second line of defence, an `allowOnly` rule with any selection the
@@ -210,16 +248,16 @@ sequenceDiagram
     participant DB as Payload / SQL
 
     UI->>API: GET /api/v1/locations/:id/products/:handle
-    API->>DB: Load tenant chain, active rules & product graph
-    API->>Res: resolveAvailability(tenant, product, rules)
+    API->>DB: Load tenant chain, active grant, active rules & product graph
+    API->>Res: resolveAvailability(tenant, product, grant, rules)
     Res-->>API: Pruned options (locked/defaultValueId) + valid SKUs
     API-->>UI: 200 OK { options, skus, availabilityVersion }
 
     Note over UI: User configures options, and the UI cross-filters SKUs locally
 
     UI->>API: POST /api/v1/locations/:id/products/:handle/validate { skuId, availabilityVersion }
-    API->>DB: Load tenant chain, active rules & product graph (current state)
-    API->>Res: resolveAvailability(tenant, product, rules)
+    API->>DB: Load tenant chain, active grant, active rules & product graph (current state)
+    API->>Res: resolveAvailability(tenant, product, grant, rules)
     Res-->>API: Current valid SKUs + current availabilityVersion
     alt Product still sold at this location
         API-->>UI: 200 OK { valid, sku, availabilityVersion, availabilityChanged }
@@ -229,15 +267,16 @@ sequenceDiagram
     end
 ```
 
-Rules and the catalog change over time, but a quote is made at one moment and
-bound later. Every response includes an `availabilityVersion`: a hash of the
-rules that applied (id and last edit) and of the SKUs that came out available.
-Store it with the quote and send it to `validate` at bind time;
-`availabilityChanged: true` means a rule or the catalog changed in between,
-for example a SKU or option value was archived.
+Grants, rules and the catalog change over time, but a quote is made at one
+moment and bound later. Every response includes an `availabilityVersion`: a
+hash of the grant and the rules that applied (id and last edit of each) and of
+the SKUs that came out available. Store it with the quote and send it to
+`validate` at bind time; `availabilityChanged: true` means the grant, a rule or
+the catalog changed in between, for example a SKU or option value was archived.
+Checkout must still check `valid`, even when it has no earlier version.
 
 If the whole product stops being sold at the location between quote and bind
-(blocked, entitlement removed, product archived), public `validate` answers
+(blocked, grant archived, product archived), public `validate` answers
 **404**, without `availabilityChanged`: the same answer as for a product that
 never existed, so the API does not reveal which products exist. Checkout
 clients must treat a 404 from `validate` as a failed validation and re-quote.
@@ -251,17 +290,25 @@ query (`{ location: { in: [...] } }`), to index, to build the unique key from,
 and to join from each tenant collection. The same pattern binds customer users
 to their tenant.
 
-**The grant is an explicit mode, not any internal client rule.** An earlier
-version treated every internal client-level rule except `block` as the grant.
-That meant a rule written to *narrow* a client (say, "exclude Small") would
-also *entitle* it if no grant existed yet, so staff could start sales by adding
-a restriction. Now only `allowAll` grants, and `allowAll` is refused anywhere
-it would mean nothing (below the client, or from a customer), so every
-`allowAll` row is a grant and every other row only narrows. A separate grants
-collection would make the split even more explicit; keeping one table keeps
-one place to look for everything that affects a client.
+**Grants are their own collection, not a kind of rule.** Earlier versions of
+this branch kept everything in one rules table. First every internal
+client-level rule except `block` counted as the grant, which meant a rule
+written to *narrow* a client (say, "exclude Small") would also *entitle* it if
+nothing else did, so staff could start sales by adding a restriction. Then a
+dedicated `allowAll` mode was the grant, which fixed that but left a mode that
+meant "grant" at the client and nothing anywhere else. A separate collection
+gives every row one meaning: grants allow, rules narrow. The cost is one more
+record to create when publishing a contract, and two places to look for what
+affects a client. In return, staff can stage restrictions before a launch,
+suspend or renew the whole product with one write, and a grant can never be
+created by accident while writing a restriction.
 
-**Four modes instead of a richer rule language.** Option-level rules were left
+Leftover `allowAll` rows from a database seeded by an earlier version have no
+effect; they must be given another mode the next time they are edited, or
+deleted. Those databases also need an active grant created for each client and
+product that had one.
+
+**Three modes instead of a richer rule language.** Option-level rules were left
 out: every SKU has a value for every option, so "allow only these options"
 removes everything and "exclude this option" removes the product (that is
 `block`). Pinning an option to one value is `allowOnly` with one value, and the
@@ -286,10 +333,12 @@ pickers are readable. It is rebuilt whenever a SKU, its product's title or one
 of its values' titles changes. SKUs created before labels existed can be
 labelled with `pnpm backfill:skus`. APIs keep using SKU IDs.
 
-Rule labels ("Client → Product (source, mode)") are derived the same way and
-refreshed when a tenant or product is renamed. Both refreshes write the label
-directly, without hooks: an older record that no longer passes validation is
-relabelled rather than skipped, and rule history only shows real rule edits.
+Rule labels ("Client → Product (source, mode)") and grant labels ("Harbour St
+→ Moose T-Shirt") are derived the same way and refreshed when a tenant or
+product is renamed. These refreshes write the label directly, without hooks:
+an older record that no longer passes validation is relabelled rather than
+skipped, and grant and rule history only show real edits. Grants created
+before labels existed get one the next time they are saved.
 
 **Customer writes use the collection API.** There is no bespoke "upsert my
 preferences" endpoint. Access control on the collection is the single place
@@ -297,10 +346,11 @@ that decides who may write what.
 
 ## Not done yet
 
-- **Effective dates** (`effectiveFrom` / `effectiveTo`) on rules, so changes can
-  be scheduled and past availability reconstructed.
-- **Caching** of resolved availability, invalidated when rules or the catalog
-  change. Each request currently loads and resolves from scratch.
+- **Effective dates** (`effectiveFrom` / `effectiveTo`) on grants and rules, so
+  contract starts and ends and other changes can be scheduled, and past
+  availability reconstructed.
+- **Caching** of resolved availability, invalidated when grants, rules or the
+  catalog change. Each request currently loads and resolves from scratch.
 - **Mapping the duplicate error outside REST.** Server code calling the Local
   API directly still sees the database's generic unique-value error if it loses
   a race; it can use `isDuplicateRuleError` to recognise it.

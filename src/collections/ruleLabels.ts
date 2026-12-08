@@ -7,7 +7,7 @@ import {
 	type ScopeLevel,
 } from "./common";
 
-/** "Maple & Birch → Moose T-Shirt (internal, allowAll)" */
+/** "Harbour St → Moose T-Shirt (internal, allowOnly)" */
 export async function buildRuleLabel(
 	req: PayloadRequest,
 	rule: Record<string, unknown>,

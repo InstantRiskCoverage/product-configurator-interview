@@ -3,11 +3,9 @@
  * unit tested directly and reused by any caller (REST, checkout, jobs).
  *
  * Model:
- * 1. A product is only sold under a client that has an active *internal*
- *    client-level `allowAll` rule for it (the grant, an opt-in entitlement),
- *    and only while the client, organization, location and product are all
- *    active. Restricting rules never grant, so writing a restriction can
- *    never start sales.
+ * 1. A product is only sold under a client that has an active catalog grant
+ *    for that product (opt-in entitlement), and only while the client,
+ *    organization, location and product are all active.
  * 2. Every active rule on the location's client, organization and location
  *    (internal and customer) applies, and a SKU must pass all of them. Rules
  *    can only remove SKUs, so evaluation order does not matter and nothing
@@ -19,7 +17,7 @@
 export type EntityStatus = "draft" | "active" | "archived";
 export type ScopeLevel = "client" | "organization" | "location";
 export type RuleSource = "internal" | "customer";
-export type RuleMode = "allowAll" | "allowOnly" | "exclude" | "block";
+export type RuleMode = "allowOnly" | "exclude" | "block";
 
 export interface TenantNode {
 	id: number;
@@ -133,18 +131,6 @@ export interface Resolution {
 
 const LEVELS: ScopeLevel[] = ["client", "organization", "location"];
 
-/**
- * The grant that entitles a client to a product: an internal, client-level
- * `allowAll` rule. Shared by the resolver, the product list and catalog read
- * access, so all three agree on what "entitled" means.
- */
-export const isGrant = (
-	rule: Pick<Rule, "level" | "source" | "mode">,
-): boolean =>
-	rule.level === "client" &&
-	rule.source === "internal" &&
-	rule.mode === "allowAll";
-
 /** Rules that apply to this tenant chain and product. */
 export const applicableRules = <R extends Rule>(
 	tenant: Tenant,
@@ -161,10 +147,18 @@ export const applicableRules = <R extends Rule>(
 export function resolveAvailability(
 	tenant: Tenant,
 	product: CatalogProduct,
+	grant: { clientId: number; productId: number } | null,
 	allRules: Rule[],
 ): Resolution {
 	const rules = applicableRules(tenant, product.id, allRules);
-	const productExclusions = productLevelExclusions(tenant, product, rules);
+	const entitled =
+		grant?.clientId === tenant.client.id && grant.productId === product.id;
+	const productExclusions = productLevelExclusions(
+		tenant,
+		product,
+		rules,
+		entitled,
+	);
 
 	if (productExclusions.length > 0) {
 		return {
@@ -255,6 +249,7 @@ function productLevelExclusions(
 	tenant: Tenant,
 	product: CatalogProduct,
 	rules: Rule[],
+	entitled: boolean,
 ): Exclusion[] {
 	const exclusions: Exclusion[] = [];
 
@@ -276,11 +271,11 @@ function productLevelExclusions(
 		});
 	}
 
-	if (!rules.some(isGrant)) {
+	if (!entitled) {
 		exclusions.push({
 			code: "NOT_ENTITLED",
 			level: "client",
-			message: `The client "${tenant.client.title}" has no internal grant for "${product.title}".`,
+			message: `The client "${tenant.client.title}" has no active catalog grant for "${product.title}".`,
 		});
 	}
 

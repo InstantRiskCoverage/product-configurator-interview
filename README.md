@@ -91,27 +91,35 @@ for details on how to extend this functionality.
   and manual resizing to help you manage your pictures.
 
 
-## Solution: availability rules
+## Solution: catalog grants and availability rules
 
-Tenants are connected to the catalog by **availability rules**
-(`src/collections/AvailabilityRules.ts`). A rule targets exactly one client,
-organization or location, one product, and has a `source` (`internal` for IRC
-staff, `customer` for the client's own preferences) and a `mode`:
+Tenants are connected to the catalog by two collections, because they answer two
+different questions with different owners:
+
+- A **catalog grant** (`src/collections/CatalogGrants.ts`) says whether a client
+  may sell a product at all. It is the contract: one per client and product
+  (a unique database index), managed by IRC staff only, and it starts as a draft.
+- An **availability rule** (`src/collections/AvailabilityRules.ts`) narrows
+  which of the product's SKUs can be sold. A rule targets exactly one client,
+  organization or location and one product, and has a `source` (`internal` for
+  IRC staff, `customer` for the client's own preferences) and a `mode`:
 
 | Mode        | Effect                                                                 |
 | ----------- | ---------------------------------------------------------------------- |
-| `allowAll`  | The grant: entitles the client to the product. Internal client-level rules only. |
 | `allowOnly` | For each option it lists values for, SKUs must use one of them; and/or SKUs must be in its SKU list. |
 | `exclude`   | Removes SKUs that use any listed value, and any listed SKU.            |
 | `block`     | Product is not available here or below.                               |
 
+There is no "allow all" mode: grants allow, rules only narrow. So writing a rule
+can never start sales. Staff can prepare a contract's restrictions before
+activating its grant, suspend sales at every location by archiving the grant,
+and keep the rules for a renewal.
+
 How availability is worked out (`src/availability/resolve.ts`, a pure function):
 
-1. A product is only available under a client with an active **internal
-   client-level `allowAll` rule** (the grant) for it, and while the client,
-   organization, location and product are all active. New products never leak
-   to existing clients, and restricting rules never grant, so writing a
-   restriction can never start sales.
+1. A product is only available under a client with an **active catalog grant**
+   for it, and while the client, organization, location and product are all
+   active. New products never leak to existing clients.
 2. Every active rule on the location's client, organization and location applies,
    and a SKU must pass all of them. Rules only remove SKUs, so a lower tier or a
    customer can never widen what IRC allowed, and rule order does not matter.
@@ -119,25 +127,46 @@ How availability is worked out (`src/availability/resolve.ts`, a pure function):
    configurator never offers a value that leads to no SKU. An option with only
    one value left comes back as `locked`, with that value as `defaultValueId`.
 
-Databases seeded before this change may have a client whose only internal
-client-level rule for a product is an `allowOnly` or `exclude`. That rule no
-longer grants, so add an `allowAll` grant for the client, or the product stops
-being sold there. A fresh `pnpm run seed` already includes the grants.
+For example, on a fresh seed Harbour St's grant covers the Moose T-Shirt, its
+contract allows black only, and its western organization excludes Small.
+Vancouver Mall gets four SKUs across two sizes and two styles, with Colour
+locked to Black:
+
+| Seeded location                  | Sellable Moose T-Shirt SKUs |
+| -------------------------------- | --------------------------: |
+| Maple & Birch - Flagship Store   | 12 |
+| Maple & Birch - Outlet Store 1   | 6 |
+| Harbour St - Vancouver Mall      | 4 |
+| Harbour St - Outlet Store        | 0 (blocked) |
+
+To try it, run `pnpm run seed` on a fresh database, look up Vancouver Mall's ID
+under Locations in the admin panel (3 on a fresh seed), and request:
+
+```sh
+curl -s http://localhost:3000/api/v1/locations/3/products/moose-tshirt
+```
 
 Only one active rule may exist per tenant, product, source and mode. This is
 enforced by a unique database column, not just a hook.
+
+Databases seeded by an earlier version of this branch granted products through
+an `allowAll` rule mode, which no longer exists. Those rows now have no effect,
+so the products stop being sold until staff create an active catalog grant for
+each client and product. A fresh `pnpm run seed` already includes the grants.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design decisions and trade-offs.
 
 ### Who can do what
 
-Users have a `role`. `internal` users manage everything. `customer` users are
-bound to one client, organization or location: they can read that part of the
-tenant tree and create, edit and delete their own `customer` rules within it,
-through the standard `/api/availabilityRules` API. They can read only the
-products their client is entitled to, with those products' options, values and
-SKUs, and only write rules for those products. They cannot see internal rules,
-edit the catalog or tenants, or change their own role.
+Users have a `role`. `internal` users manage everything, and only they can see
+or change catalog grants. `customer` users are bound to one client, organization
+or location: they can read that part of the tenant tree and create, edit and
+delete their own `customer` rules within it, through the standard
+`/api/availabilityRules` API. They can read only the products their client is
+entitled to, with those products' options, values and SKUs, and only write rules
+for those products. They can read the reasons on their own customer rules, but
+cannot see internal rules or their reasons, edit the catalog or tenants, or
+change their own role.
 
 ### API for end users
 
@@ -152,14 +181,15 @@ exists but is not sold at the location gets the same 404 as one that does not
 exist. Internal users can add `?explain=true` to see which rule removed what,
 and why.
 
-`availabilityVersion` is a hash of the rules that applied and of the SKUs that
-came out available. Store it with a quote and send it back at bind time to find
-out whether a rule or the catalog changed in between (for example, a SKU or
-option value was archived).
+`availabilityVersion` is a hash of the grant, the rules that applied and the
+SKUs that came out available. Store it with a quote and send it back at bind
+time to find out whether the grant, a rule or the catalog changed in between
+(for example, a SKU or option value was archived).
 
-If the whole product is no longer sold at the location by bind time, `validate`
-returns **404** rather than `availabilityChanged` (see above). Checkout clients
-should treat a 404 from `validate` as a failed validation and re-quote.
+If the whole product is no longer sold at the location by bind time (blocked,
+grant archived, product archived), `validate` returns **404** rather than
+`availabilityChanged` (see above). Checkout clients should treat a 404 from
+`validate` as a failed validation and re-quote.
 
 ### Tests
 

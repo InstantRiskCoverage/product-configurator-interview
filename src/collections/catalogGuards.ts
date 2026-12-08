@@ -81,14 +81,15 @@ export async function assertOptionEmpty(
 	}
 }
 
-export async function assertSkuDeletable(
+export async function assertSkuUnused(
 	req: PayloadRequest,
 	id: number,
+	action: "delete" | "move",
 ): Promise<void> {
 	const rules = await liveRulesUsing(req, "skus", id);
 	if (rules.length > 0) {
 		throw new APIError(
-			`This SKU is used by availability rule(s) ${rules.join(", ")}. Edit or archive those rules first.`,
+			`Cannot ${action} this SKU while it is used by availability rule(s) ${rules.join(", ")}. Edit or archive those rules first.`,
 			409,
 		);
 	}
@@ -161,6 +162,7 @@ interface Reference {
 		| "productOptions"
 		| "skus"
 		| "availabilityRules"
+		| "catalogGrants"
 		| "organizations"
 		| "locations"
 		| "users";
@@ -182,11 +184,13 @@ const USERS = (field: string): Reference => ({
 /** What points at each kind of record that can be refused deletion. */
 export const REFERENCES = {
 	products: [
+		{ collection: "catalogGrants", field: "product", noun: "catalog grant(s)" },
 		{ collection: "productOptions", field: "product", noun: "option(s)" },
 		{ collection: "skus", field: "product", noun: "SKU(s)" },
 		RULES("product"),
 	],
 	clients: [
+		{ collection: "catalogGrants", field: "client", noun: "catalog grant(s)" },
 		{ collection: "organizations", field: "client", noun: "organization(s)" },
 		RULES("client"),
 		USERS("client"),

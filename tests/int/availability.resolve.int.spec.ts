@@ -65,7 +65,7 @@ const rule = (overrides: Partial<Rule>): Rule => ({
 	productId: product.id,
 	source: "internal",
 	status: "active",
-	mode: "allowAll",
+	mode: "exclude",
 	optionValueIds: [],
 	skuIds: [],
 	reason: null,
@@ -77,11 +77,11 @@ const at = {
 	location: { level: "location", scopeId: tenant.location.id },
 } as const;
 
-const entitlement = rule({});
+const grant = { clientId: tenant.client.id, productId: product.id };
 
 describe("resolveAvailability", () => {
 	it("hides a product the client is not entitled to", () => {
-		const result = resolveAvailability(tenant, product, []);
+		const result = resolveAvailability(tenant, product, null, []);
 		expect(result.available).toBe(false);
 		expect(result.productExclusions.map((e) => e.code)).toEqual([
 			"NOT_ENTITLED",
@@ -89,7 +89,7 @@ describe("resolveAvailability", () => {
 	});
 
 	it("a client block alone is not an entitlement, and explain says both", () => {
-		const result = resolveAvailability(tenant, product, [
+		const result = resolveAvailability(tenant, product, null, [
 			rule({ mode: "block" }),
 		]);
 		expect(result.available).toBe(false);
@@ -103,7 +103,7 @@ describe("resolveAvailability", () => {
 		// Staff narrowing a client that is not contracted yet must not start
 		// sales of everything the restriction leaves
 		for (const mode of ["allowOnly", "exclude"] as const) {
-			const result = resolveAvailability(tenant, product, [
+			const result = resolveAvailability(tenant, product, null, [
 				rule({ mode, optionValueIds: [COLOUR.BLACK] }),
 			]);
 			expect(result.available).toBe(false);
@@ -113,15 +113,28 @@ describe("resolveAvailability", () => {
 		}
 	});
 
+	it("a grant for another client or product does not entitle", () => {
+		for (const other of [
+			{ ...grant, clientId: 999 },
+			{ ...grant, productId: 999 },
+		]) {
+			const result = resolveAvailability(tenant, product, other, []);
+			expect(result.available).toBe(false);
+			expect(result.productExclusions.map((e) => e.code)).toEqual([
+				"NOT_ENTITLED",
+			]);
+		}
+	});
+
 	it("does not treat a customer client rule as entitlement", () => {
-		const result = resolveAvailability(tenant, product, [
+		const result = resolveAvailability(tenant, product, null, [
 			rule({ source: "customer" }),
 		]);
 		expect(result.available).toBe(false);
 	});
 
 	it("offers every SKU and option once entitled", () => {
-		const result = resolveAvailability(tenant, product, [entitlement]);
+		const result = resolveAvailability(tenant, product, grant, []);
 		expect(result.available).toBe(true);
 		expect(result.skus).toHaveLength(6);
 		expect(result.options.map((o) => o.values.length)).toEqual([3, 2]);
@@ -129,8 +142,7 @@ describe("resolveAvailability", () => {
 	});
 
 	it("allowOnly restricts only the options it mentions", () => {
-		const result = resolveAvailability(tenant, product, [
-			entitlement,
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({
 				...at.organization,
 				mode: "allowOnly",
@@ -144,16 +156,14 @@ describe("resolveAvailability", () => {
 	});
 
 	it("allowOnly with values for two options requires both", () => {
-		const result = resolveAvailability(tenant, product, [
-			entitlement,
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({ mode: "allowOnly", optionValueIds: [SIZE.M, COLOUR.RED] }),
 		]);
 		expect(result.skus.map((s) => s.id)).toEqual([skuId(SIZE.M, COLOUR.RED)]);
 	});
 
 	it("intersects rules across tiers and sources, and prunes dead-end values", () => {
-		const result = resolveAvailability(tenant, product, [
-			entitlement,
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({ ...at.organization, mode: "exclude", optionValueIds: [SIZE.S] }),
 			rule({
 				...at.location,
@@ -184,7 +194,7 @@ describe("resolveAvailability", () => {
 	});
 
 	it("a lower tier cannot widen an allowOnly above it", () => {
-		const result = resolveAvailability(tenant, product, [
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK] }),
 			rule({
 				...at.location,
@@ -199,7 +209,6 @@ describe("resolveAvailability", () => {
 
 	it("gives the same result whatever order rules arrive in", () => {
 		const rules = [
-			entitlement,
 			rule({ ...at.organization, mode: "exclude", optionValueIds: [SIZE.S] }),
 			rule({
 				...at.location,
@@ -207,15 +216,19 @@ describe("resolveAvailability", () => {
 				skuIds: [skuId(SIZE.L, COLOUR.RED), skuId(SIZE.S, COLOUR.RED)],
 			}),
 		];
-		const forward = resolveAvailability(tenant, product, rules);
-		const backward = resolveAvailability(tenant, product, [...rules].reverse());
+		const forward = resolveAvailability(tenant, product, grant, rules);
+		const backward = resolveAvailability(
+			tenant,
+			product,
+			grant,
+			[...rules].reverse(),
+		);
 		expect(backward.skus).toEqual(forward.skus);
 		expect(forward.skus.map((s) => s.id)).toEqual([skuId(SIZE.L, COLOUR.RED)]);
 	});
 
 	it("block at any tier makes the product unavailable", () => {
-		const result = resolveAvailability(tenant, product, [
-			entitlement,
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({
 				...at.location,
 				source: "customer",
@@ -235,8 +248,7 @@ describe("resolveAvailability", () => {
 	});
 
 	it("ignores rules for other tenants, other products and inactive rules", () => {
-		const result = resolveAvailability(tenant, product, [
-			entitlement,
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({ mode: "block", scopeId: 999 }),
 			rule({ mode: "block", productId: 999 }),
 			rule({ mode: "block", status: "archived" }),
@@ -248,7 +260,8 @@ describe("resolveAvailability", () => {
 		const inactiveOrg = resolveAvailability(
 			{ ...tenant, organization: { ...tenant.organization, status: "draft" } },
 			product,
-			[entitlement],
+			grant,
+			[],
 		);
 		expect(inactiveOrg.productExclusions.map((e) => e.code)).toEqual([
 			"TENANT_INACTIVE",
@@ -257,7 +270,8 @@ describe("resolveAvailability", () => {
 		const archivedProduct = resolveAvailability(
 			tenant,
 			{ ...product, status: "archived" },
-			[entitlement],
+			grant,
+			[],
 		);
 		expect(archivedProduct.productExclusions.map((e) => e.code)).toEqual([
 			"PRODUCT_INACTIVE",
@@ -274,7 +288,8 @@ describe("resolveAvailability", () => {
 					),
 				})),
 			},
-			[entitlement],
+			grant,
+			[],
 		);
 		expect(draftRed.skus).toHaveLength(3);
 		expect(draftRed.excludedSkus[0].exclusions[0].code).toBe(
@@ -289,7 +304,7 @@ describe("resolveAvailability", () => {
 			optionValueIds: [SIZE.S],
 			reason: "No smalls in region",
 		});
-		const result = resolveAvailability(tenant, product, [entitlement, exclude]);
+		const result = resolveAvailability(tenant, product, grant, [exclude]);
 		expect(result.excludedSkus).toHaveLength(2);
 		expect(result.excludedSkus[0].exclusions).toMatchObject([
 			{
@@ -302,13 +317,11 @@ describe("resolveAvailability", () => {
 
 	it("an allowOnly rule whose selections no longer resolve allows nothing", () => {
 		// e.g. the allowed value was deleted and the relationship was cleared
-		const emptied = resolveAvailability(tenant, product, [
-			entitlement,
+		const emptied = resolveAvailability(tenant, product, grant, [
 			rule({ mode: "allowOnly" }),
 		]);
 		expect(emptied.skus).toEqual([]);
-		const unknown = resolveAvailability(tenant, product, [
-			entitlement,
+		const unknown = resolveAvailability(tenant, product, grant, [
 			rule({ mode: "allowOnly", optionValueIds: [999] }),
 		]);
 		expect(unknown.skus).toEqual([]);
@@ -326,8 +339,7 @@ describe("resolveAvailability", () => {
 				{ id: 2, optionValueIds: [SIZE.M] },
 			],
 		};
-		const result = resolveAvailability(tenant, malformed, [
-			entitlement,
+		const result = resolveAvailability(tenant, malformed, grant, [
 			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK] }),
 		]);
 		const ids = result.skus.map((s) => s.id);
@@ -345,8 +357,7 @@ describe("resolveAvailability", () => {
 	it("an allowOnly rule with any value it cannot resolve allows nothing", () => {
 		// "Black and Small" where Small was moved to another product must not
 		// quietly become "Black, any size"
-		const result = resolveAvailability(tenant, product, [
-			entitlement,
+		const result = resolveAvailability(tenant, product, grant, [
 			rule({ mode: "allowOnly", optionValueIds: [COLOUR.BLACK, 999] }),
 		]);
 		expect(result.skus).toEqual([]);

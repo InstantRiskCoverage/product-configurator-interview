@@ -2,6 +2,7 @@ import type { CollectionConfig } from "payload";
 import { internalOnly, tenantRead } from "@/access/tenancy";
 import { refuseDeleteWhileReferenced } from "./catalogGuards";
 import { generalStatusField, handleField, titleField } from "./common";
+import { refreshGrantLabelsOnRename } from "./grantLabels";
 import { refreshRuleLabelsOnRename } from "./ruleLabels";
 
 export const Clients: CollectionConfig = {
@@ -17,8 +18,11 @@ export const Clients: CollectionConfig = {
 	},
 	hooks: {
 		beforeDelete: [refuseDeleteWhileReferenced("clients", "client")],
-		// Rule labels include the tenant's title
-		afterChange: [refreshRuleLabelsOnRename("client")],
+		// Rule and grant labels include the client's title
+		afterChange: [
+			refreshRuleLabelsOnRename("client"),
+			refreshGrantLabelsOnRename("client"),
+		],
 	},
 	fields: [
 		titleField,

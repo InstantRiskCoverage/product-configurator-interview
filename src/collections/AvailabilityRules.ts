@@ -27,19 +27,15 @@ import { buildRuleLabel } from "./ruleLabels";
  * to one product and narrows which of the product's SKUs can be sold there.
  *
  * How rules combine (see src/availability/resolve.ts):
- * - A product is only available under a client that has an active *internal*
- *   client-level `allowAll` rule for it: the grant (opt-in entitlement).
- *   Narrowing rules never grant, so writing a restriction cannot start sales.
+ * - A product is only available under a client that has an active catalog grant
+ *   for that product (opt-in entitlement).
  * - Every active rule on the location's client, organization and location is
  *   applied, and a SKU must pass all of them. Rules can only remove SKUs, so a
  *   lower tier or a customer can never widen what IRC allowed.
  */
-export const RULE_MODES = [
-	"allowAll",
-	"allowOnly",
-	"exclude",
-	"block",
-] as const;
+// There is no "allow all" mode: rules only narrow, and the catalog grant is
+// what allows. A rule that removes nothing is simply no rule.
+export const RULE_MODES = ["allowOnly", "exclude", "block"] as const;
 export type RuleMode = (typeof RULE_MODES)[number];
 
 const SELECTION_MODES: ReadonlySet<string> = new Set(["allowOnly", "exclude"]);
@@ -141,22 +137,8 @@ export const AvailabilityRules: CollectionConfig = {
 
 				// 3. Selections must belong to the product, and only make sense
 				//    for allowOnly / exclude
-				const mode = (value("mode") ?? "allowAll") as RuleMode;
-
-				// allowAll removes nothing, so its only meaning is the grant. Refuse
-				// it anywhere else, so every allowAll row is a grant and nobody
-				// writes one expecting it to do something.
-				if (
-					mode === "allowAll" &&
-					(scope.level !== "client" ||
-						(value("source") ?? "internal") !== "internal")
-				) {
-					throw new APIError(
-						'"allowAll" is the grant that entitles a client to a product, so only internal client-level rules can use it. Below the client, or for customer rules, use allowOnly, exclude or block, or add no rule.',
-						400,
-					);
-				}
-
+				const mode = value("mode") as RuleMode | undefined;
+				if (!mode) return data; // `required` reports this
 				if (!SELECTION_MODES.has(mode)) {
 					data.optionValues = [];
 					data.skus = [];
@@ -272,19 +254,14 @@ export const AvailabilityRules: CollectionConfig = {
 			name: "mode",
 			type: "select",
 			required: true,
-			defaultValue: "allowAll",
 			options: [
-				{
-					label: "Grant the product (client, internal only)",
-					value: "allowAll",
-				},
 				{ label: "Allow only the selected values / SKUs", value: "allowOnly" },
 				{ label: "Exclude the selected values / SKUs", value: "exclude" },
 				{ label: "Block the product", value: "block" },
 			],
 			admin: {
 				description:
-					"An internal client-level Grant is what makes a product available to a client at all. The other modes only narrow it.",
+					"Rules only narrow. A catalog grant must be active before any variants can be sold; to remove a restriction, archive or delete the rule.",
 			},
 		},
 		{
@@ -317,7 +294,7 @@ export const AvailabilityRules: CollectionConfig = {
 			type: "textarea",
 			admin: {
 				description:
-					"Why this rule exists. Shown to internal users only (explain mode), never to end users.",
+					"Staff can see reasons in explain mode. Customers can also read reasons on customer-source rules within their scope. Put underwriting notes on internal rules.",
 			},
 		},
 		{

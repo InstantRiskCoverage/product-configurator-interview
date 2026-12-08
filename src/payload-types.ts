@@ -76,6 +76,7 @@ export interface Config {
     productOptions: ProductOption;
     productOptionValues: ProductOptionValue;
     skus: Skus;
+    catalogGrants: CatalogGrant;
     availabilityRules: AvailabilityRule;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
@@ -116,6 +117,7 @@ export interface Config {
     productOptions: ProductOptionsSelect<false> | ProductOptionsSelect<true>;
     productOptionValues: ProductOptionValuesSelect<false> | ProductOptionValuesSelect<true>;
     skus: SkusSelect<false> | SkusSelect<true>;
+    catalogGrants: CatalogGrantsSelect<false> | CatalogGrantsSelect<true>;
     availabilityRules: AvailabilityRulesSelect<false> | AvailabilityRulesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
@@ -283,9 +285,9 @@ export interface AvailabilityRule {
   source: 'internal' | 'customer';
   status: 'draft' | 'active' | 'archived';
   /**
-   * An internal client-level Grant is what makes a product available to a client at all. The other modes only narrow it.
+   * Rules only narrow. A catalog grant must be active before any variants can be sold; to remove a restriction, archive or delete the rule.
    */
-  mode: 'allowAll' | 'allowOnly' | 'exclude' | 'block';
+  mode: 'allowOnly' | 'exclude' | 'block';
   /**
    * Allow only: for each option you pick values for, a SKU must use one of them (other options are untouched). Exclude: SKUs using any of these values are removed.
    */
@@ -295,7 +297,7 @@ export interface AvailabilityRule {
    */
   skus?: (number | Skus)[] | null;
   /**
-   * Why this rule exists. Shown to internal users only (explain mode), never to end users.
+   * Staff can see reasons in explain mode. Customers can also read reasons on customer-source rules within their scope. Put underwriting notes on internal rules.
    */
   reason?: string | null;
   uniqueKey?: string | null;
@@ -413,6 +415,21 @@ export interface Media {
   focalY?: number | null;
 }
 /**
+ * Activate a grant when this client's contract permits selling the product. Availability rules narrow the variants it can sell.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "catalogGrants".
+ */
+export interface CatalogGrant {
+  id: number;
+  label?: string | null;
+  client: number | Client;
+  product: number | Product;
+  status: 'draft' | 'active' | 'archived';
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
@@ -471,6 +488,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'skus';
         value: number | Skus;
+      } | null)
+    | ({
+        relationTo: 'catalogGrants';
+        value: number | CatalogGrant;
       } | null)
     | ({
         relationTo: 'availabilityRules';
@@ -659,6 +680,18 @@ export interface SkusSelect<T extends boolean = true> {
   label?: T;
   product?: T;
   productOptionValues?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "catalogGrants_select".
+ */
+export interface CatalogGrantsSelect<T extends boolean = true> {
+  label?: T;
+  client?: T;
+  product?: T;
+  status?: T;
   updatedAt?: T;
   createdAt?: T;
 }

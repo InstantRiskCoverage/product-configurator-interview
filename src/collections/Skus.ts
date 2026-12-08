@@ -1,7 +1,7 @@
 import type { CollectionConfig } from "payload";
 import { APIError } from "payload";
 import { catalogRead, internalOnly } from "@/access/tenancy";
-import { assertSkuDeletable, assertValidSkuValues } from "./catalogGuards";
+import { assertSkuUnused, assertValidSkuValues } from "./catalogGuards";
 import { isUniqueViolation, relationId, relationIds } from "./common";
 import { buildSkuLabel } from "./skuLabels";
 
@@ -64,6 +64,12 @@ export const Skus: CollectionConfig = {
 					return data;
 				}
 
+				if (
+					operation === "update" &&
+					productId !== relationId(originalDoc?.product)
+				) {
+					await assertSkuUnused(req, originalDoc.id, "move");
+				}
 				await assertValidSkuValues(req, productId, valueIds);
 
 				// One SKU per combination of values. A unique column backs this
@@ -93,7 +99,7 @@ export const Skus: CollectionConfig = {
 				return data;
 			},
 		],
-		beforeDelete: [({ id, req }) => assertSkuDeletable(req, Number(id))],
+		beforeDelete: [({ id, req }) => assertSkuUnused(req, Number(id), "delete")],
 		afterError: [
 			({ error }) =>
 				isUniqueViolation(error, "combinationKey")

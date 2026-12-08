@@ -8,6 +8,7 @@ import sharp from "sharp";
 import { availabilityEndpoints } from "./availability/endpoints";
 // Collections
 import { AvailabilityRules } from "./collections/AvailabilityRules";
+import { CatalogGrants } from "./collections/CatalogGrants";
 import { Clients } from "./collections/Clients";
 import { Locations } from "./collections/Locations";
 import { Media } from "./collections/Media";
@@ -46,6 +47,7 @@ export default buildConfig({
 		withGroup(ProductOptions, "Product"),
 		withGroup(ProductOptionValues, "Product"),
 		withGroup(Skus, "Product"),
+		withGroup(CatalogGrants, "Availability"),
 		withGroup(AvailabilityRules, "Availability"),
 	],
 	endpoints: availabilityEndpoints,
