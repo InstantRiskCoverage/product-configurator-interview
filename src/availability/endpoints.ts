@@ -1,6 +1,6 @@
 import type { Endpoint, PayloadRequest } from "payload";
 import { isInternal } from "@/access/tenancy";
-import type { Resolution, Tenant } from "./resolve";
+import { isTenantActive, type Resolution, type Tenant } from "./resolve";
 import { getLocationProduct, getLocationProducts } from "./service";
 
 /**
@@ -66,7 +66,12 @@ export const listLocationProducts: Endpoint = {
 			locationId === null
 				? null
 				: await getLocationProducts(req.payload, locationId);
-		if (!result) return notFound("Location not found.");
+		// A location that is not active (or whose organization or client is
+		// not) sells nothing. It gets the same 404 as an unknown location, so
+		// the public API does not list draft or archived locations by ID.
+		if (!result || !isTenantActive(result.tenant)) {
+			return notFound("Location not found.");
+		}
 
 		return Response.json({
 			location: locationJson(result.tenant),

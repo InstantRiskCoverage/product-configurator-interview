@@ -430,6 +430,56 @@ describe("availability rules + configurator API", () => {
 			expect((await api("GET", "/v1/locations/abc/products")).status).toBe(404);
 		});
 
+		it("answers 404 for locations that are not active, like unknown ones", async () => {
+			const archivedOrg = await payload.create({
+				collection: "organizations",
+				data: {
+					handle: "a-archived",
+					title: "a-archived",
+					status: "archived",
+					client: f.clientA,
+				},
+			});
+			const location = async (
+				organization: number,
+				status: "draft" | "active",
+			) =>
+				(
+					await payload.create({
+						collection: "locations",
+						data: {
+							title: `hidden-${status}`,
+							status,
+							organization,
+							address: "-",
+						},
+					})
+				).id;
+			const hidden = [
+				await location(f.orgAWest, "draft"),
+				await location(archivedOrg.id, "active"),
+			];
+			try {
+				for (const id of hidden) {
+					expect(await api("GET", `/v1/locations/${id}/products`)).toEqual({
+						status: 404,
+						body: { error: "Location not found." },
+					});
+					expect(
+						(await api("GET", `/v1/locations/${id}/products/tee`)).status,
+					).toBe(404);
+				}
+			} finally {
+				for (const id of hidden) {
+					await payload.delete({ collection: "locations", id });
+				}
+				await payload.delete({
+					collection: "organizations",
+					id: archivedOrg.id,
+				});
+			}
+		});
+
 		it("only gives explain output to internal users", async () => {
 			const path = `/v1/locations/${f.locA1}/products/tee?explain=true`;
 			expect((await api("GET", path)).status).toBe(401);
@@ -1466,6 +1516,11 @@ describe("availability rules + configurator API", () => {
 						depth: 0,
 					})
 				).label;
+			const version = async () =>
+				(await api("GET", `/v1/locations/${c.location}/products/cap`)).body
+					.availabilityVersion;
+			const versionBefore = await version();
+			expect(versionBefore).toEqual(expect.any(String));
 			const before = await label();
 			await payload.update({
 				collection: "clients",
@@ -1493,6 +1548,8 @@ describe("availability rules + configurator API", () => {
 				where: { parent: { equals: c.grant } },
 			});
 			expect(grantHistory.totalDocs).toBe(1);
+			// Renames do not change availability, so quotes stay valid
+			expect(await version()).toBe(versionBefore);
 		});
 	});
 

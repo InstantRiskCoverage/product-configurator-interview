@@ -273,6 +273,8 @@ hash of the grant and the rules that applied (id and last edit of each) and of
 the SKUs that came out available. Store it with the quote and send it to
 `validate` at bind time; `availabilityChanged: true` means the grant, a rule or
 the catalog changed in between, for example a SKU or option value was archived.
+Renaming a tenant or product only refreshes display labels and keeps the
+grant's and rules' last-edit times, so it does not invalidate quotes.
 Checkout must still check `valid`, even when it has no earlier version.
 
 If the whole product stops being sold at the location between quote and bind
@@ -280,6 +282,9 @@ If the whole product stops being sold at the location between quote and bind
 **404**, without `availabilityChanged`: the same answer as for a product that
 never existed, so the API does not reveal which products exist. Checkout
 clients must treat a 404 from `validate` as a failed validation and re-quote.
+In the same way, a location that is not active, or whose organization or
+client is not, gets the same 404 as an unknown location, so location IDs do
+not reveal draft or archived locations.
 
 ## Decisions and trade-offs
 
@@ -290,23 +295,18 @@ query (`{ location: { in: [...] } }`), to index, to build the unique key from,
 and to join from each tenant collection. The same pattern binds customer users
 to their tenant.
 
-**Grants are their own collection, not a kind of rule.** Earlier versions of
-this branch kept everything in one rules table. First every internal
-client-level rule except `block` counted as the grant, which meant a rule
-written to *narrow* a client (say, "exclude Small") would also *entitle* it if
-nothing else did, so staff could start sales by adding a restriction. Then a
-dedicated `allowAll` mode was the grant, which fixed that but left a mode that
-meant "grant" at the client and nothing anywhere else. A separate collection
+**Grants are their own collection, not a kind of rule.** Keeping everything in
+one rules table was the obvious alternative, and both ways of fitting the grant
+into it have a flaw. If every internal client-level rule except `block` counted
+as the grant, a rule written to *narrow* a client (say, "exclude Small") would
+also *entitle* it if nothing else did, so staff could start sales by adding a
+restriction. A dedicated `allowAll` mode avoids that, but it is a mode that
+means "grant" at the client and nothing anywhere else. A separate collection
 gives every row one meaning: grants allow, rules narrow. The cost is one more
 record to create when publishing a contract, and two places to look for what
 affects a client. In return, staff can stage restrictions before a launch,
 suspend or renew the whole product with one write, and a grant can never be
 created by accident while writing a restriction.
-
-Leftover `allowAll` rows from a database seeded by an earlier version have no
-effect; they must be given another mode the next time they are edited, or
-deleted. Those databases also need an active grant created for each client and
-product that had one.
 
 **Three modes instead of a richer rule language.** Option-level rules were left
 out: every SKU has a value for every option, so "allow only these options"

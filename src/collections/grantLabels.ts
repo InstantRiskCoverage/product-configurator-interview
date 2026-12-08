@@ -34,7 +34,8 @@ export async function buildGrantLabel(
 /**
  * afterChange hook for clients and products: rebuilds the labels of grants
  * that point at a renamed record. Written straight to the database, like rule
- * labels, so a rename never adds a version to the grant's history.
+ * labels, so a rename never adds a version to the grant's history, and with
+ * the stored `updatedAt`, so it does not change `availabilityVersion`.
  */
 export const refreshGrantLabelsOnRename =
 	(field: "client" | "product") =>
@@ -66,7 +67,7 @@ export const refreshGrantLabelsOnRename =
 				await req.payload.db.updateOne({
 					collection: "catalogGrants",
 					id: grant.id,
-					data: { label },
+					data: { label, updatedAt: grant.updatedAt },
 					req,
 				});
 			}

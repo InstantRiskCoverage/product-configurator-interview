@@ -149,11 +149,6 @@ curl -s http://localhost:3000/api/v1/locations/3/products/moose-tshirt
 Only one active rule may exist per tenant, product, source and mode. This is
 enforced by a unique database column, not just a hook.
 
-Databases seeded by an earlier version of this branch granted products through
-an `allowAll` rule mode, which no longer exists. Those rows now have no effect,
-so the products stop being sold until staff create an active catalog grant for
-each client and product. A fresh `pnpm run seed` already includes the grants.
-
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design decisions and trade-offs.
 
 ### Who can do what
@@ -178,13 +173,15 @@ change their own role.
 
 These endpoints are public and return only resolved availability. A product that
 exists but is not sold at the location gets the same 404 as one that does not
-exist. Internal users can add `?explain=true` to see which rule removed what,
-and why.
+exist, and so does a location that is not active (or whose organization or
+client is not). Internal users can add `?explain=true` to see which rule
+removed what, and why.
 
 `availabilityVersion` is a hash of the grant, the rules that applied and the
 SKUs that came out available. Store it with a quote and send it back at bind
 time to find out whether the grant, a rule or the catalog changed in between
-(for example, a SKU or option value was archived).
+(for example, a SKU or option value was archived). Renaming a tenant or
+product does not change it.
 
 If the whole product is no longer sold at the location by bind time (blocked,
 grant archived, product archived), `validate` returns **404** rather than

@@ -131,6 +131,10 @@ export interface Resolution {
 
 const LEVELS: ScopeLevel[] = ["client", "organization", "location"];
 
+/** True when the location, its organization and its client are all active. */
+export const isTenantActive = (tenant: Tenant): boolean =>
+	LEVELS.every((level) => tenant[level].status === "active");
+
 /** Rules that apply to this tenant chain and product. */
 export const applicableRules = <R extends Rule>(
 	tenant: Tenant,

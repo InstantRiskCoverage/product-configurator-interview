@@ -40,6 +40,8 @@ export async function buildRuleLabel(
  * The label is only a display summary, so it is written straight to the
  * database: this skips rule validation (an old rule that no longer validates
  * must not block a rename) and does not add a version to the rule's history.
+ * It also keeps `updatedAt`, which feeds `availabilityVersion`: a rename does
+ * not change availability, so it must not invalidate quotes.
  */
 export async function refreshRuleLabels(
 	req: PayloadRequest,
@@ -62,7 +64,7 @@ export async function refreshRuleLabels(
 			await req.payload.db.updateOne({
 				collection: "availabilityRules",
 				id: rule.id,
-				data: { label },
+				data: { label, updatedAt: rule.updatedAt },
 				req,
 			});
 		}
