@@ -1,4 +1,5 @@
 import {
+	type Condition,
 	type Field,
 	type SelectField,
 	type TextFieldSingleValidation,
@@ -67,7 +68,7 @@ export const scopeFields = ({
 	condition,
 }: {
 	description: string;
-	condition?: (data: Record<string, unknown>) => boolean;
+	condition?: Condition;
 }): Field[] => [
 	{
 		type: "row",

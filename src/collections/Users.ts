@@ -106,7 +106,11 @@ export const Users: CollectionConfig = {
 				"Customers only: the single client, organization or location this user belongs to.",
 			// Also shown while the role is still empty: a new user without a
 			// role becomes a customer, so the form must ask for the tenant.
-			condition: (data) => data?.role !== "internal",
+			// Hidden when nobody is signed in, which is only the "create first
+			// user" screen: that user always becomes internal, and the pickers
+			// cannot load tenants without a signed-in user.
+			condition: (data, _siblingData, { user }) =>
+				Boolean(user) && data?.role !== "internal",
 		}),
 	],
 };

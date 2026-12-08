@@ -812,15 +812,25 @@ describe("availability rules + configurator API", () => {
 		it("the user form asks for a tenant unless the user is internal", () => {
 			// A new user without a role becomes a customer and must be bound to
 			// a tenant, so the tenant fields cannot wait for "Customer" to be picked.
+			// On the "create first user" screen nobody is signed in: that user
+			// always becomes internal, so the tenant fields stay hidden there.
 			const row = Users.fields.find(
 				(field): field is RowField => field.type === "row",
 			);
-			const shows = row?.admin?.condition as (
-				data: Record<string, unknown>,
-			) => boolean;
-			expect(shows({})).toBe(true);
-			expect(shows({ role: "customer" })).toBe(true);
-			expect(shows({ role: "internal" })).toBe(false);
+			const condition = row?.admin?.condition;
+			if (!condition) throw new Error("tenant fields have no condition");
+			const shows = (data: Partial<User>, user: User | null) =>
+				condition(data, data, {
+					blockData: {},
+					operation: "create",
+					path: [],
+					user: user ? { ...user, collection: "users" } : null,
+				});
+			expect(shows({}, f.internal.user)).toBe(true);
+			expect(shows({ role: "customer" }, f.internal.user)).toBe(true);
+			expect(shows({ role: "internal" }, f.internal.user)).toBe(false);
+			expect(shows({}, null)).toBe(false);
+			expect(shows({ role: "customer" }, null)).toBe(false);
 		});
 
 		it("customer users must be bound to exactly one tenant", async () => {
