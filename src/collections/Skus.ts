@@ -2,7 +2,12 @@ import type { CollectionConfig } from "payload";
 import { APIError } from "payload";
 import { catalogRead, internalOnly } from "@/access/tenancy";
 import { assertSkuUnused, assertValidSkuValues } from "./catalogGuards";
-import { isUniqueViolation, relationId, relationIds } from "./common";
+import {
+	filterByProduct,
+	isUniqueViolation,
+	relationId,
+	relationIds,
+} from "./common";
 import { buildSkuLabel } from "./skuLabels";
 
 export const DUPLICATE_SKU_MESSAGE =
@@ -157,6 +162,9 @@ export const Skus: CollectionConfig = {
 			type: "relationship",
 			relationTo: "productOptionValues",
 			hasMany: true,
+			// Offer only the chosen product's values: names like "Red" or "$0"
+			// exist on several products.
+			filterOptions: filterByProduct("productOption.product"),
 		},
 	],
 };

@@ -1,7 +1,12 @@
 import type { CollectionConfig } from "payload";
 import { internalOnly, tenantRead } from "@/access/tenancy";
 import { refuseDeleteWhileReferenced } from "./catalogGuards";
-import { generalStatusField, handleField, titleField } from "./common";
+import {
+	generalStatusField,
+	handleField,
+	JOIN_COLUMNS,
+	titleField,
+} from "./common";
 import { refreshRuleLabelsOnRename } from "./ruleLabels";
 
 export const Organizations: CollectionConfig = {
@@ -38,6 +43,7 @@ export const Organizations: CollectionConfig = {
 			type: "join",
 			collection: "locations",
 			on: "organization",
+			admin: { defaultColumns: JOIN_COLUMNS.locations },
 		},
 		{
 			name: "availabilityRules",

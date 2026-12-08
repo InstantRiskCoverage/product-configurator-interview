@@ -11,6 +11,7 @@ import {
 	scopeWhere,
 } from "@/access/tenancy";
 import {
+	filterByProduct,
 	generalStatusField,
 	isUniqueViolation,
 	readScope,
@@ -49,13 +50,6 @@ export const DUPLICATE_RULE_MESSAGE =
 /** True for the database's unique-constraint error on `uniqueKey`. */
 export const isDuplicateRuleError = (error: unknown): boolean =>
 	isUniqueViolation(error, "uniqueKey");
-
-const filterByProduct =
-	(path: string) =>
-	({ data }: { data: { product?: unknown } }) => {
-		const productId = relationId(data?.product);
-		return productId === null ? true : { [path]: { equals: productId } };
-	};
 
 export const AvailabilityRules: CollectionConfig = {
 	slug: "availabilityRules",

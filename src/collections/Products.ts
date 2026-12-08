@@ -1,7 +1,12 @@
 import type { CollectionConfig } from "payload";
 import { catalogRead, internalOnly } from "@/access/tenancy";
 import { refuseDeleteWhileReferenced } from "./catalogGuards";
-import { generalStatusField, handleField, titleField } from "./common";
+import {
+	generalStatusField,
+	handleField,
+	JOIN_COLUMNS,
+	titleField,
+} from "./common";
 import { refreshGrantLabelsOnRename } from "./grantLabels";
 import { refreshRuleLabelsOnRename } from "./ruleLabels";
 import { refreshSkuLabels } from "./skuLabels";
@@ -54,12 +59,14 @@ export const Products: CollectionConfig = {
 			type: "join",
 			collection: "productOptions",
 			on: "product",
+			admin: { defaultColumns: JOIN_COLUMNS.productOptions },
 		},
 		{
 			name: "skus",
 			type: "join",
 			collection: "skus",
 			on: "product",
+			admin: { defaultColumns: JOIN_COLUMNS.skus },
 		},
 		{
 			name: "availabilityRules",

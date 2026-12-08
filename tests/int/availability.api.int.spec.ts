@@ -10,6 +10,7 @@ import {
 	type RowField,
 	type SelectField,
 	ValidationError,
+	type Where,
 } from "payload";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadTenant } from "@/availability/service";
@@ -1138,6 +1139,69 @@ describe("availability rules + configurator API", () => {
 				status: 400,
 				message: expect.stringMatching(/exactly one/),
 			});
+		});
+	});
+
+	describe("admin panel tables and pickers", () => {
+		it("related-records tables show only plain columns that exist", () => {
+			// Payload fills only the first row of a relationship column in these
+			// tables ("<No Product>" below it), so none may show one.
+			let tables = 0;
+			for (const { config: collection } of Object.values(payload.collections)) {
+				for (const field of collection.flattenedFields) {
+					if (field.type !== "join" || typeof field.collection !== "string") {
+						continue;
+					}
+					const target = payload.collections[field.collection].config;
+					const columns =
+						field.admin?.defaultColumns ?? target.admin.defaultColumns;
+					const table = `${collection.slug}.${field.name}`;
+					expect(columns, table).toBeDefined();
+					for (const column of columns ?? []) {
+						const shown = target.flattenedFields.find((f) => f.name === column);
+						expect(shown, `${table}: ${column}`).toBeDefined();
+						expect(
+							["relationship", "upload", "join"],
+							`${table}: ${column}`,
+						).not.toContain(shown?.type);
+					}
+					tables++;
+				}
+			}
+			expect(tables).toBeGreaterThanOrEqual(10);
+		});
+
+		it("the SKU form offers only the chosen product's option values", async () => {
+			const field = payload.collections.skus.config.flattenedFields.find(
+				(f) => f.name === "productOptionValues",
+			);
+			const filter =
+				field?.type === "relationship" ? field.filterOptions : undefined;
+			if (typeof filter !== "function") {
+				throw new Error("the SKU values picker has no filterOptions");
+			}
+			type FilterArgs = Parameters<typeof filter>[0];
+			const where = await filter({
+				data: { product: f.product },
+			} as unknown as FilterArgs);
+			const { docs } = await payload.find({
+				collection: "productOptionValues",
+				where: where as Where,
+				pagination: false,
+				depth: 0,
+			});
+			const offered = docs.map((doc) => doc.id);
+			expect(offered).toEqual(
+				expect.arrayContaining([
+					f.size.S,
+					f.size.M,
+					f.colour.BLACK,
+					f.colour.RED,
+				]),
+			);
+			expect(offered).not.toContain(f.otherValue);
+			// Before a product is picked, every value is offered.
+			expect(await filter({ data: {} } as unknown as FilterArgs)).toBe(true);
 		});
 	});
 

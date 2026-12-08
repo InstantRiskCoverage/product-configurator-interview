@@ -104,6 +104,32 @@ export const relationIds = (values: unknown): number[] =>
 		: [];
 
 /**
+ * Columns for the related-records (join) tables on a record's page. Payload's
+ * defaults include relationship columns, and in these tables Payload fills
+ * only the first row's relationship cell: the rest read "<No Product>". The
+ * label or title already names those records, so the tables show plain
+ * fields instead.
+ */
+export const JOIN_COLUMNS = {
+	organizations: ["handle", "title", "status"],
+	locations: ["title", "status", "address"],
+	productOptions: ["handle", "title", "status"],
+	productOptionValues: ["handle", "title", "status"],
+	skus: ["label"],
+} satisfies Record<string, string[]>;
+
+/**
+ * `filterOptions` for a picker on a form that has a `product` field: once a
+ * product is chosen, offer only records whose `path` points to it.
+ */
+export const filterByProduct =
+	(path: string) =>
+	({ data }: { data: { product?: unknown } }) => {
+		const productId = relationId(data?.product);
+		return productId === null ? true : { [path]: { equals: productId } };
+	};
+
+/**
  * Returns the single scope set on `data`, `null` if none is set, or throws
  * a message if more than one is set.
  */

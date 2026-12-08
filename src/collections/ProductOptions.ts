@@ -4,6 +4,7 @@ import { assertOptionEmpty } from "./catalogGuards";
 import {
 	generalStatusField,
 	handleField,
+	JOIN_COLUMNS,
 	relationId,
 	titleField,
 } from "./common";
@@ -62,6 +63,7 @@ export const ProductOptions: CollectionConfig = {
 			type: "join",
 			collection: "productOptionValues",
 			on: "productOption",
+			admin: { defaultColumns: JOIN_COLUMNS.productOptionValues },
 		},
 	],
 };
