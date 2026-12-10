@@ -8,5 +8,8 @@ export default defineConfig({
 		environment: "jsdom",
 		setupFiles: ["./vitest.setup.ts"],
 		include: ["tests/int/**/*.int.spec.ts"],
+		// All integration specs share one SQLite file; parallel Payload
+		// initialization (schema push) causes SQLITE_BUSY lock errors.
+		fileParallelism: false,
 	},
 });
