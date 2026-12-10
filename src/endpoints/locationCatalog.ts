@@ -9,7 +9,9 @@ const normalizeRelationshipValue = (val: unknown) =>
 		? (val as { id: number | string }).id
 		: val;
 
-const toNumericIds = (values: readonly RelationshipValue[] | null | undefined) =>
+const toNumericIds = (
+	values: readonly RelationshipValue[] | null | undefined,
+) =>
 	(values ?? [])
 		.map((value) => normalizeRelationshipValue(value))
 		.filter((value): value is number => typeof value === "number");
@@ -185,9 +187,7 @@ export const locationCatalogHandler = async (req: PayloadRequest) => {
 		.map((product) => {
 			const productSkus = skus.docs
 				.filter((sku) =>
-					toNumericIds([sku.product as RelationshipValue]).includes(
-						product.id,
-					),
+					toNumericIds([sku.product as RelationshipValue]).includes(product.id),
 				)
 				.sort(byNumericId);
 
@@ -195,9 +195,7 @@ export const locationCatalogHandler = async (req: PayloadRequest) => {
 
 			const catalogSkus = productSkus.map((sku) => {
 				const skuOptionValues = unique(toNumericIds(sku.productOptionValues))
-					.filter((optionValueId) =>
-						activeOptionValuesById.has(optionValueId),
-					)
+					.filter((optionValueId) => activeOptionValuesById.has(optionValueId))
 					.sort((a, b) => a - b)
 					.map((optionValueId) => {
 						const optionId = optionIdByOptionValueId.get(

@@ -316,9 +316,9 @@ describe("GET /api/locations/:locationId/catalog", () => {
 			expect(sizeOption?.optionId).toBe(sizeOptionId);
 			expect(sizeOption?.title).toBe(`${runTag} size`);
 			expect(sizeOption?.handle).toBe(`${runTag}-size`);
-			expect(sizeOption?.values.map((value) => value.optionValueId).sort()).toEqual(
-				[smallValueId, mediumValueId].sort(),
-			);
+			expect(
+				sizeOption?.values.map((value) => value.optionValueId).sort(),
+			).toEqual([smallValueId, mediumValueId].sort());
 		});
 
 		it("does not leak products or skus from another location", async () => {
