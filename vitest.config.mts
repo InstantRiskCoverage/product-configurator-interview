@@ -8,5 +8,9 @@ export default defineConfig({
 		environment: "jsdom",
 		setupFiles: ["./vitest.setup.ts"],
 		include: ["tests/int/**/*.int.spec.ts"],
+		fileParallelism: false,
+		env: {
+			DATABASE_URL: "file:./test-int.db",
+		},
 	},
 });

@@ -1,4 +1,5 @@
 import type { CollectionConfig } from "payload";
+import { catalogEndpoint } from "../endpoints/catalog";
 import { generalStatusField, titleField } from "./common";
 
 export const Locations: CollectionConfig = {
@@ -6,6 +7,7 @@ export const Locations: CollectionConfig = {
 	admin: {
 		useAsTitle: "title",
 	},
+	endpoints: [catalogEndpoint("location")],
 	fields: [
 		titleField,
 		generalStatusField,
