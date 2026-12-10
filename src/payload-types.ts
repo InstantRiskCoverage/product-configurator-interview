@@ -72,6 +72,7 @@ export interface Config {
     clients: Client;
     organizations: Organization;
     locations: Location;
+    clientCatalogs: ClientCatalog;
     products: Product;
     productOptions: ProductOption;
     productOptionValues: ProductOptionValue;
@@ -105,6 +106,7 @@ export interface Config {
     clients: ClientsSelect<false> | ClientsSelect<true>;
     organizations: OrganizationsSelect<false> | OrganizationsSelect<true>;
     locations: LocationsSelect<false> | LocationsSelect<true>;
+    clientCatalogs: ClientCatalogsSelect<false> | ClientCatalogsSelect<true>;
     products: ProductsSelect<false> | ProductsSelect<true>;
     productOptions: ProductOptionsSelect<false> | ProductOptionsSelect<true>;
     productOptionValues: ProductOptionValuesSelect<false> | ProductOptionValuesSelect<true>;
@@ -248,6 +250,40 @@ export interface Location {
   createdAt: string;
 }
 /**
+ * Which products a client offers, at which organizations and locations, and which SKUs.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "clientCatalogs".
+ */
+export interface ClientCatalog {
+  id: number;
+  title?: string | null;
+  status: 'draft' | 'active' | 'archived';
+  client: number | Client;
+  product: number | Product;
+  /**
+   * Leave empty to offer every SKU of the product. Select SKUs to limit the whole client.
+   */
+  skus?: (number | Skus)[] | null;
+  /**
+   * An organization can appear in more than one rule to give different locations different SKUs, but rules must not overlap: a location can be covered by only one rule per organization. No locations means all of the organization's locations, so it cannot be combined with other rules for that organization.
+   */
+  organizations: {
+    organization: number | Organization;
+    /**
+     * Leave empty if every location of this organization provides the product.
+     */
+    locations?: (number | Location)[] | null;
+    /**
+     * Leave empty to use the client-wide SKUs (or every SKU if that is empty too).
+     */
+    skus?: (number | Skus)[] | null;
+    id?: string | null;
+  }[];
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "products".
  */
@@ -368,6 +404,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'locations';
         value: number | Location;
+      } | null)
+    | ({
+        relationTo: 'clientCatalogs';
+        value: number | ClientCatalog;
       } | null)
     | ({
         relationTo: 'products';
@@ -508,6 +548,27 @@ export interface LocationsSelect<T extends boolean = true> {
   status?: T;
   organization?: T;
   address?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "clientCatalogs_select".
+ */
+export interface ClientCatalogsSelect<T extends boolean = true> {
+  title?: T;
+  status?: T;
+  client?: T;
+  product?: T;
+  skus?: T;
+  organizations?:
+    | T
+    | {
+        organization?: T;
+        locations?: T;
+        skus?: T;
+        id?: T;
+      };
   updatedAt?: T;
   createdAt?: T;
 }

@@ -248,6 +248,39 @@ const skusData = [
 	},
 ] as const;
 
+type CatalogRule = {
+	organizationHandle: string;
+	locationTitles?: string[];
+	colourHandle?: string;
+};
+
+const clientCatalogsData: {
+	clientHandle: string;
+	productHandle: string;
+	rules: CatalogRule[];
+}[] = [
+	{
+		clientHandle: "maple-birch",
+		productHandle: "moose-tshirt",
+		rules: [{ organizationHandle: "maple-birch-ca" }],
+	},
+	{
+		clientHandle: "harbor",
+		productHandle: "moose-tshirt",
+		rules: [
+			{
+				organizationHandle: "harbour-st-west",
+				colourHandle: "moose-tshirt-colour-black",
+			},
+			{
+				organizationHandle: "harbour-st-east",
+				locationTitles: ["Harbour St - Outlet Store"],
+				colourHandle: "moose-tshirt-colour-red",
+			},
+		],
+	},
+];
+
 async function seed(): Promise<void> {
 	const payload = await getPayload({ config });
 
@@ -282,16 +315,18 @@ async function seed(): Promise<void> {
 	summary.organizations = organizationsData.length;
 
 	// Locations
+	const locationIdByTitle = new Map<string, number>();
 	for (const location of locationsData) {
 		const { title, status, organizationHandle, address } = location;
 		const organizationId = organizationIdByHandle.get(organizationHandle);
 		if (!organizationId) {
 			throw new Error(`Unknown organization handle: ${organizationHandle}`);
 		}
-		await payload.create({
+		const doc = await payload.create({
 			collection: "locations",
 			data: { title, status, organization: organizationId, address },
 		});
+		locationIdByTitle.set(title, doc.id);
 	}
 	summary.locations = locationsData.length;
 
@@ -340,6 +375,7 @@ async function seed(): Promise<void> {
 	summary.productOptionValues = productOptionValuesData.length;
 
 	// SKUs
+	const skuIdsByValueHandle = new Map<string, number[]>();
 	for (const sku of skusData) {
 		const productId = productIdByHandle.get(sku.productHandle);
 		if (!productId) {
@@ -352,12 +388,53 @@ async function seed(): Promise<void> {
 			}
 			return id;
 		});
-		await payload.create({
+		const doc = await payload.create({
 			collection: "skus",
 			data: { product: productId, productOptionValues: optionValueIds },
 		});
+		for (const handle of sku.optionValueHandles) {
+			skuIdsByValueHandle.set(handle, [
+				...(skuIdsByValueHandle.get(handle) ?? []),
+				doc.id,
+			]);
+		}
 	}
 	summary.skus = skusData.length;
+
+	// Client catalogs
+	for (const catalog of clientCatalogsData) {
+		const client = clientIdByHandle.get(catalog.clientHandle);
+		const product = productIdByHandle.get(catalog.productHandle);
+		if (!client || !product) {
+			throw new Error(
+				`Unknown client or product: ${catalog.clientHandle} / ${catalog.productHandle}`,
+			);
+		}
+		const organizations = catalog.rules.map((rule) => {
+			const organization = organizationIdByHandle.get(rule.organizationHandle);
+			if (!organization) {
+				throw new Error(
+					`Unknown organization handle: ${rule.organizationHandle}`,
+				);
+			}
+			const locations = (rule.locationTitles ?? []).map((title) => {
+				const id = locationIdByTitle.get(title);
+				if (!id) {
+					throw new Error(`Unknown location title: ${title}`);
+				}
+				return id;
+			});
+			const skus = rule.colourHandle
+				? (skuIdsByValueHandle.get(rule.colourHandle) ?? [])
+				: [];
+			return { organization, locations, skus };
+		});
+		await payload.create({
+			collection: "clientCatalogs",
+			data: { client, product, status: "active", organizations },
+		});
+	}
+	summary.clientCatalogs = clientCatalogsData.length;
 
 	console.log("Seed complete:");
 	for (const [collection, count] of Object.entries(summary)) {
