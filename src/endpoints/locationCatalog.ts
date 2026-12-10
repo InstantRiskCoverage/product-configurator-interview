@@ -54,7 +54,7 @@ export const locationCatalogHandler = async (req: PayloadRequest) => {
 	});
 	const location = locationResult.docs[0];
 
-	if (!location || location.status !== "active") {
+	if (location?.status !== "active") {
 		return Response.json(
 			{ message: `Location ${locationId} not found.` },
 			{ status: 404 },
