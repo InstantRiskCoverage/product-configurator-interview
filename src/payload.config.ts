@@ -1,3 +1,4 @@
+// src/payload.config.ts
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sqliteAdapter } from "@payloadcms/db-sqlite";
@@ -20,41 +21,41 @@ const filename = fileURLToPath(import.meta.url);
 const dirname = path.dirname(filename);
 
 const withGroup = (
-	collection: CollectionConfig,
-	group: string,
+  collection: CollectionConfig,
+  group: string,
 ): CollectionConfig => ({
-	...collection,
-	admin: { ...collection.admin, group },
+  ...collection,
+  admin: { ...collection.admin, group },
 });
 
 export default buildConfig({
-	admin: {
-		user: Users.slug,
-		importMap: {
-			baseDir: path.resolve(dirname),
-		},
-	},
-	collections: [
-		withGroup(Users, "System"),
-		withGroup(Media, "System"),
-		withGroup(Clients, "Client"),
-		withGroup(Organizations, "Client"),
-		withGroup(Locations, "Client"),
-		withGroup(Products, "Product"),
-		withGroup(ProductOptions, "Product"),
-		withGroup(ProductOptionValues, "Product"),
-		withGroup(Skus, "Product"),
-	],
-	editor: lexicalEditor(),
-	secret: process.env.PAYLOAD_SECRET || "",
-	typescript: {
-		outputFile: path.resolve(dirname, "payload-types.ts"),
-	},
-	db: sqliteAdapter({
-		client: {
-			url: process.env.DATABASE_URL || "",
-		},
-	}),
-	sharp,
-	plugins: [],
+  admin: {
+    user: Users.slug,
+    importMap: {
+      baseDir: path.resolve(dirname),
+    },
+  },
+  collections: [
+    withGroup(Users, "System"),
+    withGroup(Media, "System"),
+    withGroup(Clients, "Client"),
+    withGroup(Organizations, "Client"),
+    withGroup(Locations, "Client"),
+    withGroup(Products, "Product"),
+    withGroup(ProductOptions, "Product"),
+    withGroup(ProductOptionValues, "Product"),
+    withGroup(Skus, "Product"),
+  ],
+  editor: lexicalEditor(),
+  secret: process.env.PAYLOAD_SECRET || "",
+  typescript: {
+    outputFile: path.resolve(dirname, "payload-types.ts"),
+  },
+  db: sqliteAdapter({
+    client: {
+      url: process.env.DATABASE_URL || "",
+    },
+  }),
+  sharp,
+  plugins: [],
 });
