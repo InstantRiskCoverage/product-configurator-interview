@@ -59,3 +59,8 @@ product-configurator-interview.db
 #example json
 /example.json
 
+#project context
+/PROJECT_CONTEXT.md
+/update-context.sh
+
+
