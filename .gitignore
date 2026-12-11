@@ -52,3 +52,18 @@ node_modules/
 # Local DB
 product-configurator-interview.db
 *.db
+
+#claude notes prompts
+/claude_prompts_local.md
+
+#example json
+/example.json
+
+#project context
+/PROJECT_CONTEXT.md
+/update-context.sh
+
+#future improvements log
+/future-improvements.md
+
+

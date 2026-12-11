@@ -76,6 +76,7 @@ export interface Config {
     productOptions: ProductOption;
     productOptionValues: ProductOptionValue;
     skus: Skus;
+    locationSkus: LocationSku;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -109,6 +110,7 @@ export interface Config {
     productOptions: ProductOptionsSelect<false> | ProductOptionsSelect<true>;
     productOptionValues: ProductOptionValuesSelect<false> | ProductOptionValuesSelect<true>;
     skus: SkusSelect<false> | SkusSelect<true>;
+    locationSkus: LocationSkusSelect<false> | LocationSkusSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -327,6 +329,18 @@ export interface Skus {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "locationSkus".
+ */
+export interface LocationSku {
+  id: number;
+  location: number | Location;
+  sku: number | Skus;
+  status: 'draft' | 'active' | 'archived';
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -384,6 +398,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'skus';
         value: number | Skus;
+      } | null)
+    | ({
+        relationTo: 'locationSkus';
+        value: number | LocationSku;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -558,6 +576,17 @@ export interface ProductOptionValuesSelect<T extends boolean = true> {
 export interface SkusSelect<T extends boolean = true> {
   product?: T;
   productOptionValues?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "locationSkus_select".
+ */
+export interface LocationSkusSelect<T extends boolean = true> {
+  location?: T;
+  sku?: T;
+  status?: T;
   updatedAt?: T;
   createdAt?: T;
 }

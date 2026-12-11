@@ -1,3 +1,4 @@
+// src/collections/ProductOptions.ts
 import type { CollectionConfig } from "payload";
 import { generalStatusField, handleField, titleField } from "./common";
 

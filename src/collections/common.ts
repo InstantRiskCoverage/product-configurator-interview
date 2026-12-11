@@ -1,3 +1,4 @@
+// src/collections/common.ts
 import type { Field, TextFieldSingleValidation } from "payload";
 
 const handlePattern = /^[a-zA-Z0-9-]+$/;

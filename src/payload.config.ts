@@ -1,3 +1,4 @@
+// src/payload.config.ts
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sqliteAdapter } from "@payloadcms/db-sqlite";
@@ -7,6 +8,7 @@ import sharp from "sharp";
 
 // Collections
 import { Clients } from "./collections/Clients";
+import { LocationSkus } from "./collections/LocationSkus";
 import { Locations } from "./collections/Locations";
 import { Media } from "./collections/Media";
 import { Organizations } from "./collections/Organizations";
@@ -44,6 +46,7 @@ export default buildConfig({
 		withGroup(ProductOptions, "Product"),
 		withGroup(ProductOptionValues, "Product"),
 		withGroup(Skus, "Product"),
+		withGroup(LocationSkus, "Product"),
 	],
 	editor: lexicalEditor(),
 	secret: process.env.PAYLOAD_SECRET || "",
