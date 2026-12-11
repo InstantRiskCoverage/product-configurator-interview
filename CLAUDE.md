@@ -16,7 +16,7 @@ Start with `.claude/skills/payload/SKILL.md` for a quick reference, then see `.c
 
 - **Stack:** Payload CMS v3 + Next.js App Router + SQLite.
 - **Bridge Collection:** Use `LocationSkus` (`slug: 'locationSkus'`) to map `locations` to `skus` with composite uniqueness validation on `(location, sku)`.
-- **Locations & Skus:** Keep `Locations` and `Skus` collections unchanged (do not add virtual `join` fields or inventory `onHand` fields).
+- **Locations & Skus:** Keep `Locations` and `Skus` schemas unchanged (do not add virtual `join` fields, stored label fields, or inventory `onHand` fields); only `beforeDelete` cascade hooks that clean up dependent `locationSkus` rows are permitted.
 - **Catalog Filtering:** Omit unavailable options/option values completely from responses (never return greyed-out or disabled items). Only include active records (`status: 'active'`).
 - **Custom Endpoints:** Place endpoint handlers in `src/endpoints/` and attach them to their corresponding collection config.
 - **Relationship ID Extraction:** Relationship fields in Payload v3 hooks and query results can arrive as either a raw ID (`number` / `string`) or a populated object (`{ id, ... }`). Always normalize before comparing or returning (`typeof val === 'object' && val !== null ? val.id : val`).
@@ -30,9 +30,10 @@ Structure all integration and unit test suites into explicit `describe` blocks c
 1. **Happy Path:** Standard valid inputs producing expected `200` responses, complete data shapes, and explicit prefixed IDs (`locationId`, `skuId`, etc.).
 2. **Sad Path (Negative Cases):** Invalid inputs, malformed parameters (`400`), missing/non-existent records (`404`), and constraint violations (`ValidationError` on duplicates or missing required fields).
 3. **Edge Cases:**
-   - **Empty/Boundary States:** Valid active location with zero assigned SKUs (`products: []`), or a product with multiple options where only one SKU is assigned.
-   - **Status Combinations:** Inactive (`draft` / `archived`) parent products, options, option values, SKUs, or `LocationSku` bridge rows must be excluded.
-   - **Isolation & Deduplication:** SKUs from Location B never leak into Location A; multiple SKUs under the same product group under one product object without duplicates.
+
+- **Empty/Boundary States:** Valid active location with zero assigned SKUs (`products: []`), or a product with multiple options where only one SKU is assigned.
+- **Status Combinations:** Inactive (`draft` / `archived`) parent products, options, option values, SKUs, or `LocationSku` bridge rows must be excluded.
+- **Isolation & Deduplication:** SKUs from Location B never leak into Location A; multiple SKUs under the same product group under one product object without duplicates.
 
 ## Development Workflow & Verification
 
