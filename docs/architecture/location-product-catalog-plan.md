@@ -207,6 +207,15 @@ The seed is currently not idempotent and requires a fresh database — see Open 
      endpoint yet);
    - where it lives: the existing `src/app/(frontend)` route group is the natural
      home (no new dependencies).
+5. **TODO:** write further tests for the new implementation. Existing coverage:
+   `tests/int/locationCatalog.int.spec.ts` (Local API / function-level integration
+   tests). Not yet covered:
+   - end-to-end (Playwright) tests of the admin Location Product form cascade
+     (Location → Product → Option → Values) and its validation messages;
+   - HTTP-level tests of `/api/v1/locations/...` through the real route with session
+     and API-key authentication;
+   - the seed script (runs cleanly on a fresh database and produces the expected
+     links).
 
 ---
 
