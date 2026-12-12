@@ -7,6 +7,7 @@ import sharp from "sharp";
 
 // Collections
 import { Clients } from "./collections/Clients";
+import { LocationProducts } from "./collections/LocationProducts";
 import { Locations } from "./collections/Locations";
 import { Media } from "./collections/Media";
 import { Organizations } from "./collections/Organizations";
@@ -15,6 +16,9 @@ import { ProductOptionValues } from "./collections/ProductOptionValues";
 import { Products } from "./collections/Products";
 import { Skus } from "./collections/Skus";
 import { Users } from "./collections/Users";
+
+// Endpoints
+import { locationCatalogEndpoints } from "./endpoints/locationCatalog";
 
 const filename = fileURLToPath(import.meta.url);
 const dirname = path.dirname(filename);
@@ -44,7 +48,9 @@ export default buildConfig({
 		withGroup(ProductOptions, "Product"),
 		withGroup(ProductOptionValues, "Product"),
 		withGroup(Skus, "Product"),
+		withGroup(LocationProducts, "Product"),
 	],
+	endpoints: locationCatalogEndpoints,
 	editor: lexicalEditor(),
 	secret: process.env.PAYLOAD_SECRET || "",
 	typescript: {

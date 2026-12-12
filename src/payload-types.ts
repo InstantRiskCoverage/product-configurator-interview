@@ -76,6 +76,7 @@ export interface Config {
     productOptions: ProductOption;
     productOptionValues: ProductOptionValue;
     skus: Skus;
+    locationProducts: LocationProduct;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -88,9 +89,13 @@ export interface Config {
     organizations: {
       locations: 'locations';
     };
+    locations: {
+      products: 'locationProducts';
+    };
     products: {
       options: 'productOptions';
       skus: 'skus';
+      locations: 'locationProducts';
     };
     productOptions: {
       values: 'productOptionValues';
@@ -109,6 +114,7 @@ export interface Config {
     productOptions: ProductOptionsSelect<false> | ProductOptionsSelect<true>;
     productOptionValues: ProductOptionValuesSelect<false> | ProductOptionValuesSelect<true>;
     skus: SkusSelect<false> | SkusSelect<true>;
+    locationProducts: LocationProductsSelect<false> | LocationProductsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -244,6 +250,40 @@ export interface Location {
   status: 'draft' | 'active' | 'archived';
   organization: number | Organization;
   address: string;
+  products?: {
+    docs?: (number | LocationProduct)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "locationProducts".
+ */
+export interface LocationProduct {
+  id: number;
+  location: number | Location;
+  /**
+   * Select a location first. Lists active products not already linked to that location.
+   */
+  product: number | Product;
+  /**
+   * Restrict an option to specific values at this location. Options without a row offer all their active values.
+   */
+  optionRestrictions?:
+    | {
+        option: number | ProductOption;
+        values: (number | ProductOptionValue)[];
+        id?: string | null;
+      }[]
+    | null;
+  status: 'draft' | 'active' | 'archived';
+  /**
+   * Generated from the location and product on save.
+   */
+  title?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -272,6 +312,11 @@ export interface Product {
   };
   skus?: {
     docs?: (number | Skus)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  locations?: {
+    docs?: (number | LocationProduct)[];
     hasNextPage?: boolean;
     totalDocs?: number;
   };
@@ -384,6 +429,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'skus';
         value: number | Skus;
+      } | null)
+    | ({
+        relationTo: 'locationProducts';
+        value: number | LocationProduct;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -508,6 +557,7 @@ export interface LocationsSelect<T extends boolean = true> {
   status?: T;
   organization?: T;
   address?: T;
+  products?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -522,6 +572,7 @@ export interface ProductsSelect<T extends boolean = true> {
   attributes?: T;
   options?: T;
   skus?: T;
+  locations?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -558,6 +609,25 @@ export interface ProductOptionValuesSelect<T extends boolean = true> {
 export interface SkusSelect<T extends boolean = true> {
   product?: T;
   productOptionValues?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "locationProducts_select".
+ */
+export interface LocationProductsSelect<T extends boolean = true> {
+  location?: T;
+  product?: T;
+  optionRestrictions?:
+    | T
+    | {
+        option?: T;
+        values?: T;
+        id?: T;
+      };
+  status?: T;
+  title?: T;
   updatedAt?: T;
   createdAt?: T;
 }
