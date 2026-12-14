@@ -71,7 +71,7 @@ const storedProductId = async (
  * When editing, the link's stored product stays selectable even if it has since
  * been archived: the admin form re-submits every field, and Payload enforces
  * filterOptions server-side on submitted fields, so excluding it would make
- * existing links to a later-archived product uneditable (decision 11).
+ * existing links to a later-archived product uneditable (decision 8).
  */
 export const productsForSelectedLocation = async ({
 	data,
@@ -134,7 +134,7 @@ const validateLocationProduct: CollectionBeforeChangeHook<
 	const errors: ValidationFieldError[] = [];
 
 	// Product must be active when the link is created or re-pointed. Unrelated
-	// edits to a link whose product was archived later stay allowed (decision 11).
+	// edits to a link whose product was archived later stay allowed (decision 8).
 	const productChanged =
 		operation === "create" || relationId(originalDoc?.product) !== productId;
 	if (productChanged) {

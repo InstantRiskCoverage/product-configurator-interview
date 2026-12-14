@@ -8,15 +8,18 @@ import { relationId } from "../utilities/relationId";
  *   GET /api/v1/locations/:locationId/products/:productId
  *
  * Rules (see docs/architecture/location-product-catalog-plan.md):
- * - A logged-in user (session or API key) is required.
+ * - A logged-in `Users` account (session or API key) is required. These are
+ *   admin-panel users; there is no customer account type.
  * - A location is served only if it, its organization and its client are `active`.
  * - Only `active` products, options, option values and links are returned.
  * - Per option: if the link has a restriction row for the option, only its active
  *   values are offered; otherwise all active values (interim behaviour).
  * - A restricted option whose values are all inactive is returned with `values: []`.
  *
- * All queries run with `overrideAccess: false` and the incoming `req`, so collection
- * access control applies to the calling user.
+ * Access is not scoped by client or organization: no collection defines custom
+ * read access, so every logged-in user can read every location's catalog. Queries
+ * still run with `overrideAccess: false` and the incoming `req`, so access rules
+ * added later apply automatically.
  */
 
 export type CatalogItem = {
