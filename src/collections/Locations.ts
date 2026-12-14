@@ -21,5 +21,12 @@ export const Locations: CollectionConfig = {
 			type: "text",
 			required: true,
 		},
+		{
+			name: "products",
+			label: "Offered Products",
+			type: "join",
+			collection: "locationProducts",
+			on: "location",
+		},
 	],
 };

@@ -5,8 +5,11 @@ import "dotenv/config";
 /**
  * Seed data below mirrors the sample records in example.db (clients,
  * organizations, locations, products, productOptions, productOptionValues,
- * skus). Users and media are intentionally omitted — see the seed plan for
- * why.
+ * skus), plus locationProducts linking locations to the catalog. Users and
+ * media are intentionally omitted — see the seed plan for why.
+ *
+ * Note: not idempotent yet; requires a fresh database (TODO in
+ * docs/architecture/location-product-catalog-plan.md).
  */
 
 const clientsData = [
@@ -248,6 +251,38 @@ const skusData = [
 	},
 ] as const;
 
+/**
+ * Links locations to products. Each restriction limits one option to the listed
+ * values; options without a restriction offer all of their active values.
+ * Harbour St locations are intentionally left unlinked.
+ */
+const locationProductsData: {
+	locationTitle: string;
+	productHandle: string;
+	status: "active";
+	optionRestrictions: { optionHandle: string; valueHandles: string[] }[];
+}[] = [
+	{
+		locationTitle: "Maple & Birch - Flagship Store",
+		productHandle: "moose-tshirt",
+		status: "active",
+		// Size restricted to Small; Colour and Style offer all values.
+		optionRestrictions: [
+			{
+				optionHandle: "moose-tshirt-size",
+				valueHandles: ["moose-tshirt-size-s"],
+			},
+		],
+	},
+	{
+		locationTitle: "Maple & Birch - Outlet Store 1",
+		productHandle: "moose-tshirt",
+		status: "active",
+		// No restrictions: all active values of every option.
+		optionRestrictions: [],
+	},
+];
+
 async function seed(): Promise<void> {
 	const payload = await getPayload({ config });
 
@@ -282,16 +317,18 @@ async function seed(): Promise<void> {
 	summary.organizations = organizationsData.length;
 
 	// Locations
+	const locationIdByTitle = new Map<string, number>();
 	for (const location of locationsData) {
 		const { title, status, organizationHandle, address } = location;
 		const organizationId = organizationIdByHandle.get(organizationHandle);
 		if (!organizationId) {
 			throw new Error(`Unknown organization handle: ${organizationHandle}`);
 		}
-		await payload.create({
+		const doc = await payload.create({
 			collection: "locations",
 			data: { title, status, organization: organizationId, address },
 		});
+		locationIdByTitle.set(title, doc.id);
 	}
 	summary.locations = locationsData.length;
 
@@ -358,6 +395,44 @@ async function seed(): Promise<void> {
 		});
 	}
 	summary.skus = skusData.length;
+
+	// Location products
+	for (const link of locationProductsData) {
+		const locationId = locationIdByTitle.get(link.locationTitle);
+		if (!locationId) {
+			throw new Error(`Unknown location title: ${link.locationTitle}`);
+		}
+		const productId = productIdByHandle.get(link.productHandle);
+		if (!productId) {
+			throw new Error(`Unknown product handle: ${link.productHandle}`);
+		}
+		const optionRestrictions = link.optionRestrictions.map((restriction) => {
+			const option = productOptionIdByHandle.get(restriction.optionHandle);
+			if (!option) {
+				throw new Error(
+					`Unknown product option handle: ${restriction.optionHandle}`,
+				);
+			}
+			const values = restriction.valueHandles.map((handle) => {
+				const id = productOptionValueIdByHandle.get(handle);
+				if (!id) {
+					throw new Error(`Unknown product option value handle: ${handle}`);
+				}
+				return id;
+			});
+			return { option, values };
+		});
+		await payload.create({
+			collection: "locationProducts",
+			data: {
+				location: locationId,
+				product: productId,
+				status: link.status,
+				optionRestrictions,
+			},
+		});
+	}
+	summary.locationProducts = locationProductsData.length;
 
 	console.log("Seed complete:");
 	for (const [collection, count] of Object.entries(summary)) {

@@ -31,5 +31,12 @@ export const Products: CollectionConfig = {
 			collection: "skus",
 			on: "product",
 		},
+		{
+			name: "locations",
+			label: "Offered At Locations",
+			type: "join",
+			collection: "locationProducts",
+			on: "product",
+		},
 	],
 };
